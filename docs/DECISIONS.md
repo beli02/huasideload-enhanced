@@ -182,3 +182,35 @@ Short, dated architectural/product decisions. The full reasoning lives in
   permissions, service isolation and multi-app routing. Physical multi-app
   testing remains deferred until a second useful watch app exists; Spotify does
   not start yet.
+
+## 2026-12-16 — reliability hardening and C6 decisions
+
+- **D-022 — Bounded concurrency and recovery without transport rewrite.**
+  Keep one in-flight Wear Engine P2P request per watch page/session and keep the
+  existing BLE/session/upload/install stack. The watch SDK adds a bounded
+  prioritized queue (max 4 total; commands preempt/skip reads; poll lowest),
+  cancellation, one 250 ms retry on failed sends (same `cid`, new wire id),
+  hide/show session rotation, link status listeners and capped bridge-start
+  retries. The phone router keeps the 8-request per-package inbox but caps each
+  service at 4 so slow services cannot starve others, aborts waiters immediately
+  on disconnect/supersede, cancels deadline timers on completion, keeps 32
+  retired sids and deterministic bounded dedupe. `WatchLink` reconnects with
+  bounded exponential backoff (500 ms → ×2 → 30 s cap), a 12 s connect watchdog
+  and foreground retry. Platform outbound sends are serialized per package
+  (bounded 8) with remaining-deadline checks. Backoff policy is pure and
+  unit-tested; retries never loop at full speed.
+- **D-023 — C6 verifies app identity from P2P source fingerprint TLV 0x05,
+  failing closed; destination fingerprint is diagnostic only.**
+  Expected fingerprints come from installed `.bin` profiles
+  (`package + "_" + developerKey`). Per-app services require an exact
+  source-fingerprint match for the sending package plus an explicit grant keyed
+  by the certificate fingerprint; missing/mismatched fingerprints stay
+  `.unverified` and unknown packages `.unknown`. Destination-fingerprint
+  mismatch is logged but does not drop the frame, preserving open Echo and
+  existing feature routing if the device omits or formats the metadata
+  differently. Grants are reconciled on catalog/service changes (removed apps,
+  changed certificates and removed services lose stale grants). Settings lists
+  verified apps with toggles and unverified/unknown apps without toggles.
+  Physical multi-app/fingerprint validation remains deferred per D-015; C6 is
+  complete in code and automated tests and ready for validation (new unsigned
+  IPA `f89f7be0…`).

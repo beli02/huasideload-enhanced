@@ -15,11 +15,13 @@ actually happened.
   (see below; user-verified on iPhone + Huawei Watch Fit 4).
 - **Checkpoint 5 (Phase 3A): physical watch communication test — PASSED on
   device** (see below; user-verified on Huawei Watch Fit 4 + iPhone).
-- Next: **Checkpoint 6** — reliability/concurrency hardening of the iPhone
-  platform and watch SDK, automated failure-scenario tests, watch bin rebuild.
-- Then **Checkpoint 7 (C6)** — verified app identity, per-app permissions,
-  service isolation and multi-app routing (physical multi-app test deferred
-  until a second useful watch app exists).
+- **Checkpoint 6: reliability/concurrency hardening — complete** (iPhone
+  platform + watch SDK; automated failure-scenario tests; WatchPlayer 1.0.3
+  rebuilt/signed; see below).
+- **Checkpoint 7 (C6): verified identity, per-app permissions, service
+  isolation and multi-app routing — complete in code and automated tests;
+  ready for validation** (physical multi-app test deferred until a second
+  useful watch app exists; see below).
 - No Spotify work has started.
 
 ## Checkpoint 1 — discovery and baseline
@@ -482,3 +484,198 @@ exists.
 | 2026-12-16 | C5 | Backgrounded HuaSideload + locked iPhone communication | Pass (physical) |
 | 2026-12-16 | C5 | Locked-iPhone round-trip latency | Pass (physical) — 360 ms |
 | — | C5 | Bluetooth off/on recovery, force-quit recovery, 20x lifecycle, multi-app physical, fingerprint TLVs on device, heap stress | Unverified on hardware |
+
+## Checkpoint 6 — reliability and concurrency hardening
+
+Date: 2026-12-16. Scope: make the physically validated communication path
+production-ready without rewriting the BLE stack or the protocol. Every change
+is covered by automated tests or simulated failure scenarios; physical retest is
+not required for the behaviours that can be simulated, and the unverified
+hardware scenarios are listed separately below.
+
+### iPhone platform changes
+
+| File | Change |
+|---|---|
+| `Platform/BackoffPolicy.swift` (new) | Deterministic bounded exponential backoff (`initial -> x multiplier -> max`, optional `maxAttempts`). Unit-tested. |
+| `Platform/ServiceRouter.swift` | Per-package inbox remains 8, plus a **per-service cap of 4** so a slow service (e.g. future external API call) can never occupy the whole inbox or block unrelated services. Service work waiters are registered on the in-flight entry; disconnect, newer page session, or command supersede immediately releases waiters with `canceled` even if a service ignores cancellation. Deadline timers are cancelled when a request completes. Retired session history raised to 32 so old sids cannot resurface as a new session and hijack current state. Dedupe remains bounded (128 entries, 10-minute TTL) with deterministic oldest-eviction ordering (fixed same-millisecond tie). Outbound send failures are logged. |
+| `WatchLink.swift` | Automatic reconnect scheduler: bounded exponential backoff (500 ms → ×2 → 30 s cap), retries after `didFailToConnect`/disconnect, 12 s connect watchdog for pending CoreBluetooth connects, retry on foreground (`didBecomeActive`), immediate recovery when Bluetooth powers back on; backoff resets on successful connect. Manual connect/disconnect cancel pending reconnect. No app restart required. |
+| `HuaweiSession.swift` | P2P waiter timeout timer is cancelled on reply/reset (no lingering timer tasks). Added identity-aware incoming callback (see C6). |
+| `WatchAppBridge.swift` | Platform response sends are serialized per watch package through a bounded queue (8 pending) with remaining-deadline checks; legacy `send`/`sendBatch` queue semantics remain untouched. Inbound platform identity metadata is forwarded; destination-fingerprint mismatch is logged but not dropped (routing is by source package and open diagnostics must keep working). |
+| `Platform/PlatformIdentity.swift` | Verified-identity verifier: exact transport source fingerprint match against the installed app's derived fingerprint; missing/mismatched/other-package fingerprint fails closed (`.unverified`); unknown package is `.unknown`. |
+| `Platform/PermissionStore.swift` | `retain(identities:serviceIDs:)` reconciles persisted grants with installed identities and registered services (removed app, changed certificate and removed service drop stale grants; same package + same certificate keeps grants). |
+| `Platform/PlatformFeature.swift` | Installs the real `InstalledAppIdentityVerifier` backed by bundled + imported `.bin` fingerprints; refreshes the catalog on import/scan/forget via the additive `watchAppsChanged()` hook; forwards claimed source fingerprint into the router. |
+| `Platform/PlatformSettingsView.swift` | App permissions section lists verified apps with default-off per-service toggles, and unverified/unknown apps with a warning and **no** grant controls. |
+| `HuaweiFeatures.swift` / `HuaweiSession.swift` / `WatchAppBridge.swift` / `WatchFeature.swift` / `WatchLink.swift` | Minimal additive identity plumbing: `P2P.Message` parses source/destination fingerprint TLVs `0x05`/`0x06`; `HuaweiSession.onAppMessageWithIdentity` carries them (legacy callback untouched); `WatchFeature.handle(_:from:sourceFingerprint:)` has a default forwarding implementation; `WatchLink.route` forwards the fingerprint to features and sets bridges' identity callback; import/scan/forget call `watchAppsChanged()`. |
+
+### Watch SDK changes (WatchPlayer 1.0.3)
+
+- `common/bridge.js`: fatal startup failures now reset `starting` so `start()`
+  can retry; concurrent start reports are queued; pre-start send queue is bounded
+  to 8 (ninth fails immediately); callback exceptions are contained; exposes
+  `isReady()`. Verified API surface (`start`, `listen`, `send`) unchanged.
+- `common/companion.js`:
+  - Keeps **one in-flight transport request** and adds a **bounded prioritized
+    queue** (max 4 total: 1 active + up to 3 waiting). Commands (priority 2)
+    preempt an in-flight idempotent read and jump ahead of queued reads; optional
+    poll priority 0; when full, a command may evict a lower-priority queued read,
+    otherwise the caller receives local `busy`. One-in-flight transport design
+    is preserved.
+  - Cancellation: `cancel(id)`, `cancelAll(reason)`; every callback fires once;
+    `end()` cancels and clears timers/listeners; `onHide()` cancels in-flight and
+    queued work, stops poll/start-retry timers, and rotates the page session id
+    so late replies are ignored; `onShow()` resumes on the fresh session.
+  - Deadlines: each request owns its full budget from `request()`; queued
+    entries expire on their own deadline without being sent; active timeout
+    clears pending once and marks link offline; late responses are ignored.
+  - Bounded retry: a failed transport send is retried **once** after 250 ms
+    backoff within the same deadline (commands reuse the same `cid` with a
+    fresh wire request id; timeouts and commands are never retried beyond that);
+    stopped immediately if the deadline is too close. Bridge start failures
+    retry with 500 ms→5 s capped backoff, at most 5 attempts while the page is
+    active.
+  - Exact UTF-8 byte validation remains on outbound and inbound frames; wire ids
+    skip active ids; response correlation checks `t`, `sid`, `id`.
+  - Link status events via `onStatus(listener)`; adaptive `pollAfter(nx, cb)`
+    only schedules while visible, linked and idle with bounded
+    `[1000, 120000]` ms delay.
+  - Memory footprint kept small: one active entry, max 3 queued entries, bounded
+    listeners, no message history, callbacks/references cleared on finish.
+- `pages/main/main.js`: subscribes to `onStatus` so the link row updates on
+  offline/online transitions. UI layout files unchanged from the physically
+  validated 1.0.2 fixed-pixel layout.
+- `entry/src/main/config.json`: version `1.0.3` / code `1000003`.
+
+### Watch artifact
+
+- Built with the verified upstream legacy-Lite builder and signed with the
+  existing `signing/watchplayer.p12` + reissued profile + `watchplayer.cer`
+  (signing credentials unchanged).
+- `WatchPlayer.bin`: 167,041 bytes, SHA-256
+  `58b3e21f4a2f58340de5107ffbc2f276533dcbbe23720c63b81a3756fc962c6a`,
+  `check-watch-bin.py` → **RESULT: OK** (profile bundle
+  `com.vesstra.watchplayer`, developer UDID only). 1.0.2 remains the physically
+  validated C5 artifact (`cf6ab1bc…`); 1.0.3 adds the hardening above and has
+  not been physically retested.
+
+### Automated tests for Checkpoint 6
+
+- iPhone (`swift test`): **156 tests, 0 failures** — 90 upstream + 7
+  `AdaptivePollPolicyTests` + 34 `PlatformTests` + 14 new
+  `ReliabilityTests` + 11 new `C6 IdentityTests`. Reliability cases include:
+  bounded per-service/overall inbox, slow-service isolation for the same and
+  different packages, non-cooperative service deadline cutoff and slot release,
+  immediate waiter release on disconnect/new session, repeated reconnect cycles,
+  stale sessions across many new sessions, outbound deadline bound, dedupe TTL
+  expiry, dedupe 128-entry eviction, multi-package session/permission/dedupe
+  isolation and backoff bounds.
+- Watch SDK (Node, `node tests/watch/run.mjs`): **13 tests, 0 failures**
+  driving the real `bridge.js` + `companion.js` with a fake Wear Engine API:
+  bounded bridge queue, ping framing/counters/stale responses, exact 1000-byte
+  accept/1001/multibyte reject, oversized/mismatched incoming responses, command
+  preemption, bounded queue priority/eviction/busy, cancel active/queued,
+  send-failure retry once with backoff and same cid, timeout once + late
+  response ignored + recovery, queued deadline expiry, hide/show cleanup + sid
+  rotation, adaptive poll scheduling, bridge start failure backoff recovery and
+  link status.
+- iPhone Release archive for `generic/platform=iOS` with signing disabled:
+  **ARCHIVE SUCCEEDED**.
+
+### Unverified hardware scenarios after hardening (kept separate from physical C5)
+
+- Bluetooth off/on automatic reconnect and queued-request recovery on the real
+  Fit 4/iPhone.
+- Force-quit phone app recovery after reopening.
+- 20× page enter/exit and long-running memory/heap stability on Fit 4.
+- iOS background wake timing during suspension.
+- Signulous-signed installation/behaviour of the new IPA on the device.
+
+## Checkpoint 7 — C6 verified identity, permissions, isolation and multi-app routing
+
+Date: 2026-12-16. Status: **complete in code and automated tests; ready for
+validation**. Physical multi-app testing is deferred per the agreed scope until
+a second useful watch app exists.
+
+### What is implemented
+
+- **Verified app identity (fail-closed):**
+  - Incoming P2P data messages expose `0x05` source and `0x06` destination
+    fingerprint TLVs; `HuaweiSession.onAppMessageWithIdentity` ->
+    `WatchAppBridge.receive` -> `WatchLink.route` -> `WatchFeature` overload ->
+    `ServiceRouter.handle(..., claimedFingerprint:)`.
+  - `InstalledAppIdentityVerifier` derives expected fingerprints
+    (`package + "_" + base64(EC public key)`) from bundled/imported `.bin`
+    profiles (`WatchAppCatalog`) and requires an exact source-fingerprint match
+    for the sending package. Missing, empty, malformed, another package's, or a
+    changed certificate's fingerprint yields `.unverified`; unknown package
+    yields `.unknown`. Only `.verified` can reach a `perApp` service (and still
+    needs an explicit grant).
+  - Identity catalog refreshes on import/scan/forget without restarting the
+    app.
+  - Open diagnostic `EchoService` remains open and works without identity
+    metadata; destination-fingerprint mismatch is only logged so existing
+    diagnostics are not broken by an unexpected metadata format.
+- **Per-application permissions:**
+  - Grants remain bound to `(package, certificateFingerprint, serviceID)`,
+    default deny; `PermissionStore.retain` reconciles persisted grants on every
+    platform request/status refresh: removed app, changed certificate, or
+    removed service loses its grants; same package + same certificate keeps
+    them.
+  - Global service enable/disable is still separate and still required.
+  - `PlatformSettingsView` shows verified apps with default-off toggles per
+    per-app service, and unverified/unknown apps with warnings and no toggles.
+- **Service isolation:**
+  - Per-service inbox cap (4 of 8) plus independent per-package/per-service
+    request state; slow per-app service work does not block unrelated services
+    or other packages. Commands serialize per app/service; reads single-flight;
+    disabled/errored one service leaves others working.
+- **Multi-app routing:**
+  - Per-package `PackageState` (current sid, retired-session history, epoch,
+    bounded inbox, reads, mutations), per-package bridges/outbound timeout,
+    per-identity dedupe, independent grants and responses addressed to the
+    sender package. Same sid/cid values in different apps are independent;
+    one app's session retirement or slow service does not affect another.
+- **Tests:** `IdentityTests.swift` adds 11 tests covering P2P
+  fingerprint TLV request/parse, exact per-package fingerprint verification and
+  fail-closed cases, destination helper, router claimed-fingerprint gate,
+  permission retain/reconciliation on certificate change and app removal,
+  per-app service isolation with grants and global disable, real-verifier
+  multi-app routing/independent grants, and mixed verified/unverified/unknown
+  settings statuses. `ReliabilityTests` adds multi-package routing/isolation
+  coverage.
+
+### Validation status and unverified hardware scenarios
+
+- Automated: `swift test` **156 tests, 0 failures** (includes C6 identity,
+  permission reconciliation, service isolation and multi-app routing).
+- Physical multi-app test: **deferred** until a second useful watch app exists
+  (approved scope). Not yet observed on hardware:
+  - whether the physical Fit 4/Wear Engine populates TLV `0x05` on incoming
+    data messages and its exact fingerprint encoding (if absent, per-app
+    services remain fail-closed as designed and open Echo still works);
+  - two physical watch packages routing through one companion and independent
+    per-app grants in the settings UI;
+  - background reconnect and multi-app behavior after Bluetooth interruptions
+    on the physical devices.
+- No Spotify implementation has started.
+
+### New unsigned validation IPA
+
+- `build/HuaSideload-1.5.3-reliability-c6-unsigned.ipa` (~2.4 MB)
+  SHA-256 `f89f7be0fa210e180ae0b26062c2d2bedb9835a13d2e9a1492ac688212a7bdd1`
+- Archive: `build/HuaSideload-reliability-c6.xcarchive` (**ARCHIVE SUCCEEDED**).
+- Bundle ID `com.example.huasideload`, version `1.5.3` build `14`,
+  `UIBackgroundModes=[bluetooth-central, audio, voip]` preserved, no URL scheme
+  added, unsigned (no profile/certificate/secrets), signing credentials
+  untouched. Ready for Signulous upload if device validation of the new
+  platform/Settings UI is desired; not installed yet.
+
+### Test log additions (automated vs physical)
+
+| Date | Checkpoint | Check | Result |
+|---|---|---|---|
+| 2026-12-16 | C6 | `swift test` (reliability + C6) | Pass — 156 tests, 0 failures (automated) |
+| 2026-12-16 | C6 | `node tests/watch/run.mjs` | Pass — 13 tests, 0 failures (automated/simulated) |
+| 2026-12-16 | C6 | iPhone Release archive + unsigned IPA validation | Pass — ARCHIVE SUCCEEDED (automated) |
+| 2026-12-16 | C6 | WatchPlayer 1.0.3 rebuild + sign + `check-watch-bin.py` | Pass — RESULT: OK (automated) |
+| — | C6 | Real Fit 4 fingerprint TLV population/format, two-app physical routing, background reconnect/BT toggle, force-quit recovery, heap stress | Unverified on hardware (deferred/not required for C6 code completion) |
