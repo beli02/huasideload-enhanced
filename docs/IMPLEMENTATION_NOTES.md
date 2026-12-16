@@ -406,9 +406,15 @@ to the legacy Lite layout (`js/default`, legacy config, 114/41 icons); the
 upstream legacy builder produces `/assets/js/default/...`, `icon.bin`,
 `icon_small.bin`, etc. Latest signed artifact: `WatchPlayer.bin` (152 KB,
 SHA-256 `cece93e76ee935df6cc2ca08e391e4aa01df88a523440c17e79462a69feeb7d4`);
-`check-watch-bin.py` → **RESULT: OK**, debug profile 1 device UDID
-`5D1754C3BB1574FC9C4F5ED4AC239AF3CD49D981B94D4C93FCFD761C27912019`, bundle
-`com.vesstra.watchplayer`, version `1.0.1` / `1000001`.
+`check-watch-bin.py` → **RESULT: OK**, bundle `com.vesstra.watchplayer`,
+version `1.0.1` / `1000001`, debug profile contains the *debug* UDID
+`5D1754C3BB1574FC9C4F5ED4AC239AF3CD49D981B94D4C93FCFD761C27912019` — which the
+user identified as the wrong identifier for installation. The watch's actual
+**Developer UDID** is
+`8C1E3912A8DD627667C5600ED4E70F9026935C47603FBD3C2D33EBC27BB54E5E`. The
+profile must be regenerated in AGC with the same debug certificate and this
+developer UDID, then the bin re-signed with `scripts/sign.sh` before physical
+install; this is the expected cause of a 103 at 10% failure.
 
 No iPhone-side or repo source change was needed for C5; the installed C4 IPA
 already contains the platform/Echo. **Physical install and C5 matrix are still
