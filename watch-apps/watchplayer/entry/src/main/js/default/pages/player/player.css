@@ -17,15 +17,29 @@
 }
 
 .linktext {
-  width: 240px;
+  width: 132px;
   height: 28px;
   font-size: 15px;
   color: #1db954;
   text-align: left;
 }
 
+.volbtn {
+  width: 104px;
+  height: 30px;
+  border-radius: 10px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+}
+
+.gap6 {
+  width: 6px;
+  height: 30px;
+}
+
 .refreshbtn {
-  width: 120px;
+  width: 108px;
   height: 30px;
   border-radius: 10px;
   background-color: #1c1c1c;
@@ -34,7 +48,7 @@
 }
 
 .smallbtn {
-  width: 112px;
+  width: 96px;
   height: 24px;
   font-size: 15px;
   color: #ffffff;
@@ -104,34 +118,22 @@
 
 .progresswrap {
   width: 360px;
-  height: 46px;
+  height: 68px;
   flex-direction: column;
   align-items: center;
-  margin-top: 4px;
+  margin-top: 2px;
 }
 
-.bar {
-  width: 360px;
-  height: 8px;
-  border-radius: 4px;
-  background-color: #2a2a2a;
-  flex-direction: row;
-  align-items: center;
-}
-
-.fill {
-  width: 0px;
-  height: 8px;
-  border-radius: 4px;
-  background-color: #1db954;
+.seek {
+  width: 352px;
+  height: 46px;
 }
 
 .timerow {
   width: 360px;
-  height: 30px;
+  height: 22px;
   flex-direction: row;
   align-items: center;
-  margin-top: 4px;
 }
 
 .time {

@@ -10,9 +10,8 @@ export default {
         showState: true,
         stateTitle: 'Loading',
         stateHint: 'Loading playlists',
-        n0: '', n1: '', n2: '', n3: '', n4: '', n5: '', n6: '', n7: '',
+        n0: '', n1: '', n2: '', n3: '',
         show0: false, show1: false, show2: false, show3: false,
-        show4: false, show5: false, show6: false, show7: false,
         prevColor: '#555555',
         nextColor: '#555555',
         pageLabel: 'Page 1'
@@ -60,7 +59,7 @@ export default {
             }
             try {
                 companion.onShow();
-                that.load(0);
+                that.load(selection.getPosition('playlists', 0));
             } catch (e) {
                 that.showErrorPanel('Error', 'Could not load playlists');
             }
@@ -148,21 +147,14 @@ export default {
         this.n1 = labels.length > 1 ? labels[1] : '';
         this.n2 = labels.length > 2 ? labels[2] : '';
         this.n3 = labels.length > 3 ? labels[3] : '';
-        this.n4 = labels.length > 4 ? labels[4] : '';
-        this.n5 = labels.length > 5 ? labels[5] : '';
-        this.n6 = labels.length > 6 ? labels[6] : '';
-        this.n7 = labels.length > 7 ? labels[7] : '';
         this.show0 = labels.length > 0;
         this.show1 = labels.length > 1;
         this.show2 = labels.length > 2;
         this.show3 = labels.length > 3;
-        this.show4 = labels.length > 4;
-        this.show5 = labels.length > 5;
-        this.show6 = labels.length > 6;
-        this.show7 = labels.length > 7;
-        this.prevColor = this.off >= 8 ? '#ffffff' : '#555555';
+        this.prevColor = this.off >= 4 ? '#ffffff' : '#555555';
         this.nextColor = this.hasMore ? '#ffffff' : '#555555';
-        this.pageLabel = 'Page ' + (Math.floor(this.off / 8) + 1);
+        this.pageLabel = 'Page ' + (Math.floor(this.off / 4) + 1);
+        selection.setPosition('playlists', this.off);
         if (labels.length === 0) {
             this.showErrorPanel('No playlists', 'Create a playlist in Spotify');
         } else {
@@ -177,20 +169,18 @@ export default {
             return;
         }
         var row = this.rows[index];
-        selection.save({
+        var that = this;
+        selection.setPosition('playlist', 0);
+        selection.navigate(router, 'pages/playlist/playlist', {
             id: String(row.i || ''),
             name: String(row.n || 'Playlist'),
             off: 0,
             pendingOp: '',
             pendingArgs: null,
             returnUri: ''
+        }, function (error) {
+            that.err = error;
         });
-        try {
-            router.replace({ uri: 'pages/playlist/playlist' });
-        } catch (e) {
-            this.err = 'Navigation error';
-            this.showErrorPanel('Error', 'Tap Refresh');
-        }
     },
 
     open0() { this.openAt(0); },
@@ -209,22 +199,21 @@ export default {
     },
 
     doPrev() {
-        if (!this.loading && this.off >= 8) {
-            this.load(this.off - 8);
+        if (!this.loading && this.off >= 4) {
+            this.load(this.off - 4);
         }
     },
 
     doNext() {
         if (!this.loading && this.hasMore) {
-            this.load(this.off + 8);
+            this.load(this.off + 4);
         }
     },
 
     goBack() {
-        try {
-            router.replace({ uri: 'pages/library/library' });
-        } catch (e) {
-            this.showErrorPanel('Error', 'Could not open Library');
-        }
+        var that = this;
+        selection.navigate(router, 'pages/library/library', {}, function (error) {
+            that.err = error;
+        });
     }
 };

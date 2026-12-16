@@ -336,3 +336,16 @@ Short, dated architectural/product decisions. The full reasoning lives in
   and resend the original command once with the same `device_id`. No retry is
   added to other commands; router `cid` dedupe and one-in-flight mutation
   semantics stay unchanged. Every stop point has a stable log token.
+
+## 2026-12-17 — WatchPlayer 1.0.9 UI decisions
+
+- **D-034 — Four 72px rows, explicit parent Back, and a separate crown-volume
+  view.** Every secondary list uses 376×72px full-width rows (four maximum),
+  title/artist lines for tracks, and a 96×44 Back control to the real parent;
+  list offsets persist in the selection file. Devices page Auto and each device
+  on its own row, four per page. Now Playing replaces the thin progress bar
+  with a wide debounced seek slider and pauses interpolation while dragging.
+  Volume is its own crown-focus page (`rotation({focus:true/false})`) using the
+  existing `vol` command and snapshot `supports_volume`/`volume_percent`;
+  unsupported or rejected volume is reported, never assumed. Touch size and
+  crown behavior remain unverified until the Fit 4 hardware test.

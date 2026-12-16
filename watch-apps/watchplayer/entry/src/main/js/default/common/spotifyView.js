@@ -146,7 +146,11 @@ function readyView(data, nowMs, previous) {
         deviceLine: String(data.dv || 'Spotify'),
         statusText: stale ? 'Stale' : (playing ? 'Playing' : 'Paused'),
         duration: duration,
+        durationMs: duration,
         progressAnchor: progress,
+        volume: num(data.vo, -1),
+        supportsVolume: num(data.xp, 0) === 1,
+        seekDisabled: !!(x & 16) || duration <= 0,
         anchorAt: nowMs,
         nx: Math.max(0, num(data.nx, 0)),
         stale: stale,
@@ -194,7 +198,11 @@ function statePanel(state) {
         deviceLine: '',
         statusText: '',
         duration: 0,
+        durationMs: 0,
         progressAnchor: 0,
+        volume: -1,
+        supportsVolume: false,
+        seekDisabled: true,
         anchorAt: 0,
         nx: 0,
         stale: false,
@@ -246,6 +254,27 @@ function interpolate(view, nowMs) {
         elapsedMs: elapsed,
         elapsedText: formatTime(elapsed),
         durationText: formatTime(view.duration),
+        progressWidth: width
+    };
+}
+
+// Preview a seek target without moving the stored anchor. The player shows this while the
+// slider is being dragged; a single debounced seek command is sent when changes stop.
+function seekPreview(view, targetMs) {
+    if (!view || view.mode !== 'ready' || view.seekDisabled) {
+        return interpolate(view, Date.now());
+    }
+    var duration = Math.max(0, num(view.duration, 0));
+    var elapsed = clamp(num(targetMs, 0), 0, duration > 0 ? duration : num(targetMs, 0));
+    var width = 0;
+    if (duration > 0) {
+        width = Math.floor((elapsed / duration) * PROGRESS_WIDTH);
+        width = clamp(width, 0, PROGRESS_WIDTH);
+    }
+    return {
+        elapsedMs: elapsed,
+        elapsedText: formatTime(elapsed),
+        durationText: formatTime(duration),
         progressWidth: width
     };
 }
@@ -320,6 +349,7 @@ export default {
     shortError: shortError,
     snapshotView: snapshotView,
     interpolate: interpolate,
+    seekPreview: seekPreview,
     trackLabel: trackLabel,
     pageHasMore: pageHasMore,
     pageItems: pageItems,

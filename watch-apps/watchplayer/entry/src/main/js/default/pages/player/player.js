@@ -13,6 +13,22 @@ function textOf(e) {
     return String(e);
 }
 
+function sliderNumber(event) {
+    if (event === null || event === undefined) {
+        return null;
+    }
+    if (typeof event === 'number') {
+        return event;
+    }
+    if (event.value !== undefined && event.value !== null) {
+        return Number(event.value);
+    }
+    if (event.progress !== undefined && event.progress !== null) {
+        return Number(event.progress);
+    }
+    return null;
+}
+
 export default {
     data: {
         linkText: 'HuaSideload',
@@ -34,6 +50,9 @@ export default {
         elapsedText: '0:00',
         durationText: '0:00',
         progressWidth: 0,
+        durationMs: 0,
+        seekValue: 0,
+        seekDisabled: true,
         playLabel: 'Resume',
         playBg: '#2a2a2a',
         playFg: '#7a7a7a',
@@ -53,6 +72,9 @@ export default {
         this.devicesChecking = false;
         this.view = null;
         this.progressTimer = null;
+        this.draggingSeek = false;
+        this.seekTimer = null;
+        this.seekInFlight = false;
         var that = this;
         try {
             companion.openSession();
@@ -117,6 +139,8 @@ export default {
         this.visible = false;
         this.busy = false;
         this.devicesChecking = false;
+        this.clearSeekTimer();
+        this.draggingSeek = false;
         this.stopProgressTimer();
         try {
             companion.onHide();
@@ -129,6 +153,8 @@ export default {
         this.alive = false;
         this.visible = false;
         this.devicesChecking = false;
+        this.clearSeekTimer();
+        this.draggingSeek = false;
         this.stopProgressTimer();
         try {
             companion.onHide();
@@ -276,9 +302,14 @@ export default {
             this.deviceLine = this.deviceLineText(view.device);
             this.statusText = view.statusText;
             this.statusColor = view.stale ? '#ffb347' : '#1db954';
-            this.elapsedText = view.elapsedText;
+            this.durationMs = view.durationMs || 0;
+            if (!this.draggingSeek) {
+                this.seekDisabled = view.seekDisabled || this.busy;
+                this.elapsedText = view.elapsedText;
+                this.seekValue = view.progressAnchor;
+                this.progressWidth = view.progressWidth;
+            }
             this.durationText = view.durationText;
-            this.progressWidth = view.progressWidth;
             this.playLabel = view.playLabel;
             this.playBg = view.playDisabled ? '#2a2a2a' : '#1db954';
             this.playFg = view.playDisabled ? '#7a7a7a' : '#0b0b0b';
@@ -365,7 +396,10 @@ export default {
                         }
                     }
                     if (!found) {
-                        selection.save({ deviceId: '', deviceName: '' });
+                        that.stateTitle = 'Selected device unavailable';
+                        that.stateHint = 'Tap Refresh or choose a device';
+                        that.updateResumeButton();
+                        return;
                     }
                 }
                 var state = viewLib.idleDeviceState(list.length > 0, !!selection.deviceId);
@@ -433,10 +467,14 @@ export default {
                 that.stopProgressTimer();
                 return;
             }
+            if (that.draggingSeek) {
+                return;
+            }
             var interp = viewLib.interpolate(that.view, Date.now());
             that.elapsedText = interp.elapsedText;
             that.durationText = interp.durationText;
             that.progressWidth = interp.progressWidth;
+            that.seekValue = interp.elapsedMs;
         }, 1000);
     },
 
@@ -470,6 +508,10 @@ export default {
     },
 
     onCommandResult(result, op) {
+        if (op === 'seek') {
+            this.onSeekResult(result);
+            return;
+        }
         if (!result) {
             this.busy = false;
             return;
@@ -557,6 +599,95 @@ export default {
         this.sendCommand('prev', this.deviceArgs({}));
     },
 
+    clearSeekTimer() {
+        if (this.seekTimer) {
+            clearTimeout(this.seekTimer);
+            this.seekTimer = null;
+        }
+    },
+
+    onSeekChange(event) {
+        var target = sliderNumber(event);
+        if (target === null || isNaN(target) || this.busy ||
+            !this.view || this.view.mode !== 'ready') {
+            return;
+        }
+        if (!this.draggingSeek && this.seekDisabled) {
+            return;
+        }
+        if (this.view.seekDisabled) {
+            this.err = 'Seeking is not allowed';
+            this.hintText = 'Seeking is not allowed';
+            return;
+        }
+        this.draggingSeek = true;
+        this.err = '';
+        this.seekValue = Math.max(0, Math.min(this.durationMs, Math.round(target)));
+        var preview = viewLib.seekPreview(this.view, this.seekValue);
+        this.elapsedText = preview.elapsedText;
+        this.durationText = preview.durationText;
+        this.progressWidth = preview.progressWidth;
+        var that = this;
+        this.clearSeekTimer();
+        this.seekTimer = setTimeout(function () {
+            that.seekTimer = null;
+            that.commitSeek();
+        }, 320);
+    },
+
+    commitSeek() {
+        if (!this.draggingSeek || this.busy || !this.view || this.view.mode !== 'ready') {
+            return;
+        }
+        if (this.view.seekDisabled) {
+            this.draggingSeek = false;
+            this.restoreSeekPosition();
+            this.err = 'Seeking is not allowed';
+            return;
+        }
+        this.busy = true;
+        this.seekInFlight = true;
+        this.hintText = 'Seeking...';
+        this.sendCommand('seek', this.deviceArgs({ p: this.seekValue }));
+    },
+
+    onSeekResult(result) {
+        this.busy = false;
+        this.seekInFlight = false;
+        this.draggingSeek = false;
+        if (!result) {
+            this.restoreSeekPosition();
+            this.err = 'Seek failed';
+            return;
+        }
+        if (result.ok === 1 && result.d) {
+            this.applySnapshot(result.d, 'command');
+            return;
+        }
+        if (result.e === 'canceled') {
+            this.restoreSeekPosition();
+            return;
+        }
+        this.restoreSeekPosition();
+        var code = result.e || 'api';
+        this.err = (code === 'timeout' || code === 'send' || code === 'net')
+            ? 'Disconnected'
+            : (code === 'nodevice' ? 'Playback unavailable' : viewLib.shortError(code));
+        this.hintText = this.err;
+    },
+
+    restoreSeekPosition() {
+        if (!this.view || this.view.mode !== 'ready') {
+            return;
+        }
+        var actual = viewLib.interpolate(this.view, Date.now());
+        this.elapsedText = actual.elapsedText;
+        this.durationText = actual.durationText;
+        this.progressWidth = actual.progressWidth;
+        this.seekValue = actual.elapsedMs;
+        this.seekDisabled = this.view.seekDisabled;
+    },
+
     doLike() {
         if (this.busy || !this.view || this.view.mode !== 'ready') {
             return;
@@ -593,28 +724,40 @@ export default {
         if (!this.companionReady) {
             return;
         }
-        selection.save({ returnUri: 'pages/player/player', pendingOp: '', pendingArgs: null });
-        this.navigateDevices();
+        this.openDevicesForPending('', null);
+    },
+
+    openVolume() {
+        if (!this.companionReady) {
+            return;
+        }
+        if (!this.view || this.view.mode !== 'ready' || !this.view.supportsVolume) {
+            this.err = 'Volume is not supported on this device';
+            this.hintText = 'Volume is not supported';
+            return;
+        }
+        this.clearSeekTimer();
+        this.stopProgressTimer();
+        try {
+            router.replace({ uri: 'pages/volume/volume' });
+        } catch (e) {
+            this.setError('nav', e);
+        }
     },
 
     openDevicesForPending(op, args) {
         if (!this.companionReady) {
             return;
         }
-        selection.save({
-            pendingOp: op,
-            pendingArgs: args || {},
-            returnUri: 'pages/player/player'
-        });
-        this.navigateDevices();
-    },
-
-    navigateDevices() {
         this.stopProgressTimer();
-        try {
-            router.replace({ uri: 'pages/devices/devices' });
-        } catch (e) {
-            this.setError('nav', e);
-        }
+        var that = this;
+        selection.navigate(router, 'pages/devices/devices', {
+            pendingOp: op,
+            pendingArgs: args || null,
+            returnUri: 'pages/player/player'
+        }, function (error) {
+            that.stateHint = error;
+            that.hintText = error;
+        });
     }
 };

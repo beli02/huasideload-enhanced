@@ -13,31 +13,41 @@ keep them in the local project's `signing/` folder (or point
   bridge must not start on the first launch page).
 - `pages/player` — portrait 408×480 Spotify now-playing remote: title, artist,
   device, playing / paused (shows **Resume**) / stale status, local 1 s
-  progress interpolation, progress bar, large Prev / Play-Resume / Next, Like,
-  Playlists, Devices, Refresh and phone/link status. State panels cover
+  progress interpolation, a wide draggable seek slider with a timestamp
+  preview (one debounced `seek`), large Prev / Play-Resume / Next, Like,
+  Library, Devices, Volume, Refresh and phone/link status. State panels cover
   loading, disconnected (distinct from **Open Spotify on a device** + Refresh),
   not signed in / reauth, denied/unverified/disabled, Premium required, no
   active device (fetches devices once on entry/manual refresh; Resume uses the
   selected `device_id`), nothing playing, advertisement, quota/rate/API errors
   and stale snapshots. App logo used for icons/splash/artwork.
-- `pages/devices` — Auto + controllable Spotify devices (restricted excluded)
-  from `sp/devices`; selection stored in `common/selection.js` and applied as
-  `device_id` to player commands/playlist playback.
+- `pages/devices` — Auto + each controllable Spotify device on its own
+  72px row, four rows per page, from `sp/devices`; selection stored in
+  `common/selection.js` and applied as `device_id` to player commands/playlist
+  playback. Back cancels a pending Play but keeps the selected device.
 - `pages/library` — one Library button on Now Playing opens a portrait hub:
   **Liked Songs**, **Saved Albums**, **Playlists**, **Devices**. All lists fetch
   on demand (no prefetch/poll).
-- `pages/liked` — 8-row paged Liked Songs (`sp/liked` -> `GET /me/tracks`); tap
-  a song to play it (`sp/play` with track URI + optional selected `device_id`).
-- `pages/albums` and `pages/album` — 8-row paged Saved Albums (`sp/albs` ->
+- `pages/liked` — 4-row paged Liked Songs (`sp/liked` -> `GET /me/tracks`),
+  72px full-width tappable rows with title/artist on separate lines; tap a song
+  to play it (`sp/play` with track URI + optional selected `device_id`).
+- `pages/albums` and `pages/album` — 4-row paged Saved Albums (`sp/albs` ->
   `GET /me/albums`) and album tracks (`sp/albi` -> `GET /albums/{id}/tracks`);
   Play album or tap a track starts album context at the beginning/selected
   offset (+ optional `device_id`).
-- `pages/playlists` — bounded 8-row page of the signed-in user's playlists
-  (`sp/pls`), UTF-8 byte-safe names from the phone, Prev/Next paging, no polling.
-- `pages/playlist` — bounded 8-row page of playlist items (`sp/pli`), Play
-  playlist / tap a track to play via `sp/playpl` with the playlist offset.
-  Editorial playlists may return 404 for items; the Play playlist button stays
-  available because playback availability is separate from browsing.
+- `pages/playlists` — 4-row page of the signed-in user's playlists (`sp/pls`),
+  UTF-8 byte-safe names from the phone, Prev/Next paging, no polling.
+- `pages/playlist` — 4-row page of playlist items (`sp/pli`), Play playlist /
+  tap a track to play via `sp/playpl` with the playlist offset. Editorial
+  playlists may return 404 for items; the Play playlist button stays available
+  because playback availability is separate from browsing.
+- `pages/volume` — own crown-focus view for the iPhone's `supports_volume` and
+  `volume_percent`; rapid crown/slider turns are debounced into one existing
+  `vol` command, and focus is released on exit. Unsupported or rejected volume
+  is reported without claiming support.
+- All secondary pages have a visible 96×44 **Back** button (or equivalent
+  Devices control) that returns to the actual parent; list offsets are stored
+  in the selection file so returning from a child restores the page.
 
 ## Adaptive polling and commands
 
@@ -80,5 +90,23 @@ node tests/watch/run.mjs
 ```
 
 Simulated Wear Engine tests for the bridge/companion SDK plus pure
-`spotifyView.js` snapshot/state/interpolation tests and the Spotify
-enter→adaptive-poll→command→error→playlist flow. No watch or Bluetooth needed.
+`spotifyView.js` snapshot/state/interpolation/seek-preview tests and the Spotify
+enter→adaptive-poll→command→error→playlist flow. The suite also enforces
+408×480 layout, 72px rows, four rows max, visible Back controls, the debounced
+seek slider and crown-focus volume view. No watch or Bluetooth needed.
+
+
+## 1.0.9 UI pass (2026-12-17)
+
+- 72px minimum, full-width tappable rows (maximum four on screen) across
+  Library, Liked Songs, Saved Albums, album tracks, Playlists, playlist tracks
+  and Devices; Auto and every device get their own row and Devices pages by 4.
+- Visible Back on every secondary screen, returning to the real parent; list
+  positions persist across page modules in the app-local selection file.
+- Now Playing uses a wide draggable slider: timestamp preview while moving,
+  one debounced `seek`, polling/interpolation paused while dragging, and
+  position restored with a short error if Spotify rejects the seek.
+- Volume moved to its own crown-focus view using the existing `vol` command and
+  the phone's `supports_volume`/`volume_percent` snapshot.
+- Keeps the existing logo, page structure, transport controls, device
+  selection, Library, auth, pairing and BLE behavior.

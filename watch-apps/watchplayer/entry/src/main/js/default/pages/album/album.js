@@ -76,7 +76,7 @@ export default {
                 that.showErrorPanel('Album unavailable', 'Choose an album again');
                 return;
             }
-            that.load(0);
+            that.load(selection.getPosition('album', 0));
         });
     },
 
@@ -182,6 +182,7 @@ export default {
         this.prevColor = this.off >= PAGE ? '#ffffff' : '#555555';
         this.nextColor = this.hasMore ? '#ffffff' : '#555555';
         this.pageLabel = 'Page ' + (Math.floor(this.off / PAGE) + 1);
+        selection.setPosition('album', this.off);
         if (items.length === 0) {
             this.showErrorPanel('No tracks', 'Try another album');
         } else {
@@ -226,16 +227,13 @@ export default {
                 }
                 var code = (result && result.e) || 'api';
                 if (code === 'nodevice') {
-                    selection.save({
+                    selection.navigate(router, 'pages/devices/devices', {
                         pendingOp: 'play',
                         pendingArgs: baseArgs,
                         returnUri: 'pages/album/album'
+                    }, function (error) {
+                        that.err = error;
                     });
-                    try {
-                        router.replace({ uri: 'pages/devices/devices' });
-                    } catch (e) {
-                        that.err = 'Navigation error';
-                    }
                     return;
                 }
                 that.err = (code === 'timeout' || code === 'send' || code === 'net') ? 'Phone timeout' : viewLib.shortError(code);
@@ -272,10 +270,9 @@ export default {
     },
 
     goAlbums() {
-        try {
-            router.replace({ uri: 'pages/albums/albums' });
-        } catch (e) {
-            this.err = 'Navigation error';
-        }
+        var that = this;
+        selection.navigate(router, 'pages/albums/albums', {}, function (error) {
+            that.err = error;
+        });
     }
 };

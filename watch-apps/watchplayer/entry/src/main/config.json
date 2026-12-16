@@ -3,8 +3,8 @@
     "bundleName": "com.vesstra.watchplayer",
     "vendor": "vesstra",
     "version": {
-      "code": 1000007,
-      "name": "1.0.7"
+      "code": 1000009,
+      "name": "1.0.9"
     },
     "apiVersion": {
       "compatible": 6,
@@ -41,7 +41,8 @@
           "pages/album/album",
           "pages/playlists/playlists",
           "pages/playlist/playlist",
-          "pages/devices/devices"
+          "pages/devices/devices",
+          "pages/volume/volume"
         ]
       }
     ]

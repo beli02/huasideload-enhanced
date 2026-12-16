@@ -1,6 +1,10 @@
 <div class="page">
   <div class="topbar">
     <text class="linktext" style="color: {{linkColor}};">{{linkText}}</text>
+    <div class="volbtn" onclick="openVolume">
+      <text class="smallbtn">Volume</text>
+    </div>
+    <div class="gap6"></div>
     <div class="refreshbtn" onclick="doRefresh">
       <text class="smallbtn">Refresh</text>
     </div>
@@ -19,9 +23,8 @@
     <text class="device">{{deviceLine}}</text>
 
     <div class="progresswrap">
-      <div class="bar">
-        <div class="fill" style="width: {{progressWidth}}px;"></div>
-      </div>
+      <slider class="seek" min="0" max="{{durationMs}}" value="{{seekValue}}"
+              onchange="onSeekChange"></slider>
       <div class="timerow">
         <text class="time">{{elapsedText}}</text>
         <text class="status" style="color: {{statusColor}};">{{statusText}}</text>

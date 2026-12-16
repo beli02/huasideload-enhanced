@@ -1,7 +1,7 @@
 <div class="page">
   <div class="topbar">
     <div class="backbtn" onclick="goBack">
-      <text class="smallbtn">Library</text>
+      <text class="smallbtn">Back</text>
     </div>
     <div class="gap10"></div>
     <text class="title">Playlists</text>
@@ -14,10 +14,6 @@
     <div class="row" show="{{show1}}" onclick="open1"><text class="rowlabel">{{n1}}</text></div>
     <div class="row" show="{{show2}}" onclick="open2"><text class="rowlabel">{{n2}}</text></div>
     <div class="row" show="{{show3}}" onclick="open3"><text class="rowlabel">{{n3}}</text></div>
-    <div class="row" show="{{show4}}" onclick="open4"><text class="rowlabel">{{n4}}</text></div>
-    <div class="row" show="{{show5}}" onclick="open5"><text class="rowlabel">{{n5}}</text></div>
-    <div class="row" show="{{show6}}" onclick="open6"><text class="rowlabel">{{n6}}</text></div>
-    <div class="row" show="{{show7}}" onclick="open7"><text class="rowlabel">{{n7}}</text></div>
   </div>
 
   <div class="statepanel" show="{{showState}}">

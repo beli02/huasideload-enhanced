@@ -52,11 +52,11 @@ export default {
     },
 
     openDevices() {
-        selection.save({ returnUri: 'pages/library/library', pendingOp: '', pendingArgs: null });
-        try {
-            router.replace({ uri: 'pages/devices/devices' });
-        } catch (e) {
-            // Ignore navigation errors.
-        }
+        var that = this;
+        selection.navigate(router, 'pages/devices/devices', {
+            returnUri: 'pages/library/library', pendingOp: '', pendingArgs: null
+        }, function (error) {
+            that.footText = error;
+        });
     }
 };

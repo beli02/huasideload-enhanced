@@ -1071,22 +1071,32 @@ test('Spotify 1.0.6 Library flow: liked songs, saved albums, album tracks and de
 
 test('Selection persists across page modules; picker pending play carries target and device_id', async () => {
     const store = {};
-    const fakeStorage = {
-        get(opts) {
-            if (Object.prototype.hasOwnProperty.call(store, opts.key)) {
-                opts.success(store[opts.key]);
-            } else {
-                opts.success(opts.default || '');
-            }
+    let failWrite = false;
+    const fakeFile = {
+        readText(opts) {
+            setTimeout(() => {
+                if (Object.prototype.hasOwnProperty.call(store, opts.uri)) {
+                    opts.success({ text: store[opts.uri] });
+                } else {
+                    opts.fail();
+                }
+            }, 10);
         },
-        set(opts) {
-            store[opts.key] = String(opts.value);
+        writeText(opts) {
+            setTimeout(() => {
+                if (failWrite) {
+                    opts.fail();
+                } else {
+                    store[opts.uri] = opts.text;
+                    opts.success();
+                }
+            }, 25);
         }
     };
     const originalRequire = globalThis.requireModule;
     globalThis.requireModule = function (name) {
-        if (name === '@system.storage') {
-            return fakeStorage;
+        if (name === '@system.file') {
+            return fakeFile;
         }
         return currentEngine;
     };
@@ -1096,8 +1106,8 @@ test('Selection persists across page modules; picker pending play carries target
     const { companion, dir: compDir } = await loadCompanion(engine);
     const { view: viewLib, dir: viewDir } = await loadSpotifyView();
     globalThis.requireModule = function (name) {
-        if (name === '@system.storage') {
-            return fakeStorage;
+        if (name === '@system.file') {
+            return fakeFile;
         }
         return currentEngine;
     };
@@ -1106,10 +1116,20 @@ test('Selection persists across page modules; picker pending play carries target
         const selB = (await import(pathToFileURL(path.join(dir2, 'selection.js')).href)).default;
         await new Promise(resolve => selA.load(resolve));
         assert.equal(selA.deviceId, '');
-        selA.save({ deviceId: 'dev-iphone', deviceName: 'iPhone', returnUri: 'pages/liked/liked',
-                    pendingOp: 'play', pendingArgs: { u: 'spotify:track:t1' } });
-        // A different page module instance must load the persisted selection.
-        await new Promise(resolve => selB.load(resolve));
+        let navigated = false;
+        const navigation = new Promise((resolve, reject) => {
+            selA.navigate({ replace({ uri }) {
+                assert.equal(uri, 'pages/devices/devices');
+                navigated = true;
+                selB.load(resolve);
+            } }, 'pages/devices/devices', {
+                deviceId: 'dev-iphone', deviceName: 'iPhone', returnUri: 'pages/liked/liked',
+                pendingOp: 'play', pendingArgs: { u: 'spotify:track:t1' }
+            }, reject);
+        });
+        assert.equal(navigated, false);
+        await navigation;
+        assert.ok(Buffer.byteLength(store['internal://app/watchplayer-selection.json']) > 127);
         assert.equal(selB.deviceId, 'dev-iphone');
         assert.equal(selB.deviceName, 'iPhone');
         assert.equal(selB.pendingOp, 'play');
@@ -1151,11 +1171,29 @@ test('Selection persists across page modules; picker pending play carries target
         assert.equal(ready.playLabel, 'Pause');
 
         // Standalone selection persists with no pending intent; player shows Selected + Resume hint.
-        selB.save({ pendingOp: '', pendingArgs: null, returnUri: '' });
+        assert.equal(await new Promise(resolve => {
+            selB.save({ pendingOp: '', pendingArgs: null, returnUri: '' }, resolve);
+        }), true);
         await new Promise(resolve => selA.load(resolve));
         assert.equal(selA.deviceId, 'dev-iphone');
         assert.equal(selA.pendingOp, '');
         assert.equal(viewLib.idleDeviceState(true, true).hint, 'Next: tap Resume');
+        selA.setPosition('liked', 8);
+        selA.setPosition('devices', 4);
+        assert.equal(await new Promise(resolve => selA.save({}, resolve)), true);
+        await new Promise(resolve => selB.load(resolve));
+        assert.equal(selB.getPosition('liked', 0), 8);
+        assert.equal(selB.getPosition('devices', 0), 4);
+        failWrite = true;
+        await new Promise((resolve, reject) => {
+            selA.navigate({ replace() {
+                reject(new Error('Navigation occurred after a failed save'));
+            } }, 'pages/player/player', { deviceId: '' }, function (error) {
+                assert.equal(error, 'Could not save selection');
+                resolve();
+            });
+        });
+        assert.equal(selA.deviceId, 'dev-iphone');
     } finally {
         globalThis.requireModule = originalRequire;
         companion.end();
@@ -1166,18 +1204,31 @@ test('Selection persists across page modules; picker pending play carries target
     }
 });
 
-test('Track pages use four 64px two-line rows, paging by 4, and inset Now Playing header/footer', async () => {
-    for (const name of ['liked', 'album', 'playlist']) {
+test('Big targets: 72px full-width rows, four rows max, visible Back and inset Now Playing', async () => {
+    const listPages = ['library', 'liked', 'albums', 'album', 'playlists', 'playlist', 'devices'];
+    for (const name of listPages) {
         const hml = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages', name, name + '.hml'), 'utf8');
         const css = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages', name, name + '.css'), 'utf8');
+        const rows = (hml.match(/<div class="row"/g) || []).length;
+        assert.ok(rows > 0 && rows <= 4, name + ' must show at most four rows');
+        assert.ok(!hml.includes('{{n4}}') && !hml.includes('{{show4}}'), name + ' must not render a fifth row');
+        assert.ok(/<div class="backbtn"[^>]*onclick=/.test(hml), name + ' must have a Back button');
+        assert.ok(hml.includes('<text class="smallbtn">Back</text>'), name + ' Back button must be visible');
+        assert.ok(/\.row\s*\{[^}]*width:\s*376px/s.test(css), name + ' rows must span the safe width');
+        assert.ok(/\.row\s*\{[^}]*height:\s*(7[2-9]|[89][0-9])px/s.test(css), name + ' rows must be at least 72px high');
+        assert.ok(/\.backbtn\s*\{[^}]*height:\s*(4[4-9]|[5-9][0-9])px/s.test(css), name + ' Back hit area must be large');
+    }
+    for (const name of ['liked', 'album', 'playlist']) {
+        const hml = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages', name, name + '.hml'), 'utf8');
         const js = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages', name, name + '.js'), 'utf8');
         assert.ok(hml.includes('rowtitle') && hml.includes('rowartist'), name + ' must render title/artist lines');
-        assert.ok(hml.includes('{{n0}}') && hml.includes('{{a0}}') && hml.includes('show4') === false,
-            name + ' must have four rows');
-        assert.ok(/\.row\s*\{[^}]*height:\s*64px/s.test(css), name + ' rows must be 64px high');
+        assert.ok(hml.includes('{{n0}}') && hml.includes('{{a0}}'), name + ' must render track rows');
         assert.ok(js.includes('var PAGE = 4;') && js.includes('this.off - PAGE') && js.includes('this.off + PAGE'),
             name + ' must page by 4');
     }
+    const devicesJs = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages/devices/devices.js'), 'utf8');
+    assert.ok(devicesJs.includes('Auto (active device)') && devicesJs.includes('pageSize = 4'),
+        'Devices must give Auto its own row and page at most four rows');
     const playerCss = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages/player/player.css'), 'utf8');
     assert.ok(/\.topbar\s*\{[^}]*width:\s*360px[^}]*margin-top:\s*14px/s.test(playerCss),
         'Now Playing header must be inset from top corners');
@@ -1187,6 +1238,60 @@ test('Track pages use four 64px two-line rows, paging by 4, and inset Now Playin
     const playerHml = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages/player/player.hml'), 'utf8');
     assert.ok(playerHml.includes('stateselected') && playerHml.includes('{{stateSelected}}'),
         'Now Playing idle panel must show Selected device');
+});
+
+test('Seek slider is wide and debounced; volume view owns crown focus', async () => {
+    const playerHml = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages/player/player.hml'), 'utf8');
+    const playerJs = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages/player/player.js'), 'utf8');
+    const playerCss = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages/player/player.css'), 'utf8');
+    assert.ok(playerHml.includes('<slider') && playerHml.includes('onSeekChange') &&
+              playerHml.includes('max="{{durationMs}}"'), 'Now Playing must use a duration slider');
+    assert.ok(!playerHml.includes('class="bar"'), 'the thin progress bar must be gone');
+    assert.ok(/\.seek\s*\{[^}]*width:\s*35[0-9]px[^}]*height:\s*(4[0-9]|[5-9][0-9])px/s.test(playerCss),
+        'seek slider must be wide with a large touch area');
+    assert.ok(playerJs.includes('setTimeout(function ()') && playerJs.includes('commitSeek') &&
+              playerJs.includes('onSeekResult') && playerJs.includes('restoreSeekPosition'),
+        'seek must debounce one command and restore position on rejection');
+    assert.ok(playerJs.includes('if (that.draggingSeek)') && playerJs.includes('seekDisabled'),
+        'polling/interpolation must not move the thumb while dragging');
+
+    const volumeHml = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages/volume/volume.hml'), 'utf8');
+    const volumeJs = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages/volume/volume.js'), 'utf8');
+    const config = JSON.parse(fs.readFileSync(path.join(root, 'entry/src/main/config.json'), 'utf8'));
+    assert.ok(config.module.js[0].pages.includes('pages/volume/volume'), 'volume page must be registered');
+    assert.ok(volumeHml.includes('<slider') && volumeHml.includes('onVolumeChange'), 'volume view must use a slider');
+    assert.ok(volumeJs.includes("rotation({ focus: true })") && volumeJs.includes("rotation({ focus: false })"),
+        'volume view must request and release crown focus');
+    assert.ok(volumeJs.includes("companion.command('sp', 'vol'"), 'volume view must use the existing vol command');
+    assert.ok(volumeJs.includes('if (!view.supportsVolume)'), 'volume must honor supports_volume');
+    assert.ok(volumeJs.includes('setTimeout(function ()') && volumeJs.includes('320'),
+        'rapid crown changes must be coalesced');
+});
+
+test('Snapshot exposes volume and seek restrictions; seek preview clamps to duration', async () => {
+    const { view: viewLib, dir } = await loadSpotifyView();
+    try {
+        const base = {
+            p: 1, ti: 'Track', ar: 'Artist', du: 180_000, po: 30_000, vo: 37,
+            dv: 'iPhone', xp: 1, av: 1, no: 0, ad: 0, lk: 0, x: 0, st: 0, nx: 10_000
+        };
+        const ready = viewLib.snapshotView(base, 1000);
+        assert.equal(ready.volume, 37);
+        assert.equal(ready.supportsVolume, true);
+        assert.equal(ready.seekDisabled, false);
+        const preview = viewLib.seekPreview(ready, 90_000);
+        assert.equal(preview.elapsedText, '1:30');
+        assert.equal(preview.durationText, '3:00');
+        assert.ok(preview.progressWidth > 0);
+        assert.equal(viewLib.seekPreview(ready, 900_000).elapsedText, '3:00');
+        const restricted = viewLib.snapshotView(Object.assign({}, base, { x: 16 }), 1000);
+        assert.equal(restricted.seekDisabled, true);
+        const noVolume = viewLib.snapshotView(Object.assign({}, base, { xp: 0, vo: -1 }), 1000);
+        assert.equal(noVolume.supportsVolume, false);
+        assert.equal(noVolume.volume, -1);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
 });
 
 function assertEqualsNumber(actual, expected) {

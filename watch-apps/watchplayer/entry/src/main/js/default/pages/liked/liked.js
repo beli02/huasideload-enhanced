@@ -64,7 +64,7 @@ export default {
             }
             try {
                 companion.onShow();
-                that.load(0);
+                that.load(selection.getPosition('liked', 0));
             } catch (e) {
                 that.showErrorPanel('Error', 'Could not load liked songs');
             }
@@ -160,6 +160,7 @@ export default {
         this.prevColor = this.off >= PAGE ? '#ffffff' : '#555555';
         this.nextColor = this.hasMore ? '#ffffff' : '#555555';
         this.pageLabel = 'Page ' + (Math.floor(this.off / PAGE) + 1);
+        selection.setPosition('liked', this.off);
         if (items.length === 0) {
             this.showErrorPanel('No liked songs', 'Save songs in Spotify');
         } else {
@@ -221,16 +222,14 @@ export default {
     },
 
     openPicker(op, args) {
-        selection.save({
+        var that = this;
+        selection.navigate(router, 'pages/devices/devices', {
             pendingOp: op,
             pendingArgs: args,
             returnUri: 'pages/liked/liked'
+        }, function (error) {
+            that.err = error;
         });
-        try {
-            router.replace({ uri: 'pages/devices/devices' });
-        } catch (e) {
-            this.err = 'Navigation error';
-        }
     },
 
     open0() { this.playAt(0); },
@@ -257,10 +256,9 @@ export default {
     },
 
     goBack() {
-        try {
-            router.replace({ uri: 'pages/library/library' });
-        } catch (e) {
-            this.err = 'Navigation error';
-        }
+        var that = this;
+        selection.navigate(router, 'pages/library/library', {}, function (error) {
+            that.err = error;
+        });
     }
 };

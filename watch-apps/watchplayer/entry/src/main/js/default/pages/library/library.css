@@ -9,37 +9,37 @@
 
 .topbar {
   width: 376px;
-  height: 34px;
+  height: 44px;
   flex-direction: row;
   align-items: center;
-  margin-top: 12px;
+  margin-top: 10px;
 }
 
 .backbtn {
-  width: 104px;
-  height: 32px;
-  border-radius: 10px;
+  width: 96px;
+  height: 44px;
+  border-radius: 14px;
   background-color: #1c1c1c;
   justify-content: center;
   align-items: center;
 }
 
 .smallbtn {
-  width: 96px;
-  height: 24px;
-  font-size: 15px;
+  width: 88px;
+  height: 30px;
+  font-size: 16px;
   color: #ffffff;
   text-align: center;
 }
 
 .gap8 {
   width: 8px;
-  height: 32px;
+  height: 44px;
 }
 
 .title {
-  width: 264px;
-  height: 32px;
+  width: 272px;
+  height: 44px;
   font-size: 22px;
   color: #ffffff;
   text-align: left;
@@ -56,7 +56,7 @@
 
 .list {
   width: 376px;
-  height: 344px;
+  height: 312px;
   flex-direction: column;
   align-items: center;
   margin-top: 8px;
@@ -64,17 +64,17 @@
 
 .row {
   width: 376px;
-  height: 66px;
-  border-radius: 14px;
+  height: 72px;
+  border-radius: 16px;
   background-color: #171717;
   justify-content: center;
   align-items: center;
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .rowlabel {
   width: 348px;
-  height: 34px;
+  height: 40px;
   font-size: 22px;
   color: #ffffff;
   text-align: left;

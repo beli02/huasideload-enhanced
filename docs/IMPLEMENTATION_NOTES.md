@@ -37,6 +37,9 @@ actually happened.
 - **Checkpoint 10: idle-iPhone playback recovery — complete in code and
   automated tests; test IPA built; physical hardware result pending** (see
   below).
+- **Checkpoint 11: WatchPlayer 1.0.9 UI pass — complete in code and automated
+  tests; signed watch binary built; Fit 4 touch/crown/seek verification
+  pending** (see below).
 
 ## Checkpoint 8 (C7) — Spotify authentication, adaptive service and watch player
 
@@ -512,9 +515,10 @@ Date: 2026-12-16. Targeted fixes from the physical 1.0.6 observations.
 
 Date: 2026-12-16.
 
-**Problem:** after Spotify had been idle for 30 seconds with the iPhone locked,
-a song selected on the watch could fail with `404 NO_ACTIVE_DEVICE` even though
-the selected iPhone remained listed in Spotify Connect.
+**Problem:** after Spotify had been idle with the iPhone locked, a song
+selected on the watch could fail with `404 NO_ACTIVE_DEVICE`. This experiment
+checks whether Transfer Playback can recover when the selected iPhone is
+still listed in Spotify Connect.
 
 **Recovery (phone service, one attempt per watch command):**
 
@@ -553,10 +557,64 @@ successful transfer/replay, restricted-device stop, device-list stop);
 `acddeed408c2029524f341086cd5c859d806719c4701fadc0c42205f6b2fab9c`),
 Release archive succeeded, bundle `com.example.huasideload` 1.5.3.
 
-**Hardware pending:** Spotify idle ≥30 s + iPhone locked, then select a song on
-the watch; pass means that exact song starts without touching the phone. Keep
-the result pending until the user tests. Spotify Client ID/account authorization
-and the C7 grant-off/grant-on locked-iPhone permission check remain pending.
+**Physical results, 2026-12-16, with WatchPlayer 1.0.8 and the idle-recovery IPA:**
+
+- With Spotify open and idle on the iPhone, the user confirmed that WatchPlayer
+  could browse albums and start a selected song from an album or Liked Songs.
+- After locking the idle iPhone, the user reported that the selected song did
+  not start. At 23:56:18–19, HuaSideload logged `404 NO_ACTIVE_DEVICE` followed
+  by `device_not_listed` for the selected target. The fresh Spotify device
+  list omitted that ID, so no transfer or replay was attempted in this run.
+- The same log contains three successful Play/Pause pairs and a separate
+  `502 SERVER_ERROR` at 23:58:35. The log does not record the iPhone lock state
+  for those individual commands.
+- The deliberate C7 grant-off/grant-on comparison remains unverified.
+
+## Checkpoint 11 — WatchPlayer 1.0.9 UI pass
+
+Date: 2026-12-17. Continues the local 1.0.8 selection-persistence fix (Lite
+storage values are too small, so `common/selection.js` uses an app-local JSON
+file and waits for the write before navigation).
+
+**UI:** Library, Liked Songs, Saved Albums, album tracks, Playlists, playlist
+tracks and Devices now use 376×72px full-width tappable rows with at most four
+rows per screen. Track rows keep title and artist on separate lines. Devices
+pages Auto and each device on its own row (four per page), and all secondary
+pages expose a visible 96×44 **Back** control that returns to the actual parent.
+List offsets persist in the selection file (`positions`), so Back restores the
+page where practical; Back from Devices clears pending Play but keeps the
+selected device. Library Back returns to Now Playing.
+
+**Seek:** the thin progress bar is replaced by a wide 352×46 slider. Changes
+preview the timestamp and are debounced into one existing `seek` command.
+Polling and local interpolation do not move the thumb while dragging. Rejection
+restores the actual position and shows a short error; Spotify's `seeking`
+disallow bit and zero duration disable the control.
+
+**Volume:** a separate `pages/volume` view reads `supports_volume` and
+`volume_percent` from `sp/state`, requests Lite crown rotation focus only there,
+releases it on exit/unsupported, and coalesces rapid crown/slider changes into
+one `vol` command. `novol` reports the limitation and releases focus. The
+Volume button on Now Playing is only enabled when the current snapshot supports
+volume.
+
+**Validation:** `node tests/watch/run.mjs` **23 passed, 0 failed** (new tests for
+72px/four-row/Back layout, seek debounce/restore wiring, crown-volume view,
+snapshot volume/seek flags and seek preview). The legacy-Lite builder compiled
+with **0 warnings**; signed `WatchPlayer.bin`/`WatchPlayer-1.0.9.bin` SHA-256
+`14020d83dd26aeca32446df869df41ab19072daf25d9693356789c66eba2f812`;
+`check-watch-bin.py` RESULT: OK. The 1.0.8 rollback binary is preserved
+(`WatchPlayer-1.0.8.bin`, SHA-256
+`e3651bba58dc1e96681e0a9edc6a9aa327e5df0a7ca81e98b02a8540b46965`).
+No phone code changed, so the idle-recovery IPA was not rebuilt.
+
+**Physical pending (do not claim verified until Fit 4 test):** comfortable
+72px row taps; Back on every secondary screen and return to the real parent;
+Devices paging/Auto row and Back cancelling pending Play while keeping the
+selection; draggable seek with timestamp preview and one command; paused/idle/
+error/long-title overlap; crown volume focus, volume changes, and `novol`
+limitation. The user confirmed that starting one song from iPhone Control
+Center makes WatchPlayer work; preserve that working path.
 
 ## Checkpoint 1 — discovery and baseline
 

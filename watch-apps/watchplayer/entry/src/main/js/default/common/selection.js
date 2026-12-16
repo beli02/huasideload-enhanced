@@ -1,13 +1,14 @@
-// Cross-page in-app selection persisted in Lite storage (each FA page has its own JS
-// module runtime, so plain module state does not survive router.replace). Small JSON
-// string only; never contains tokens or secrets.
-var KEY = 'wpSel';
+// Lite storage caps values below 128 bytes. Keep cross-page state in an app-local
+// text file and wait for the write before replacing a page.
+var URI = 'internal://app/watchplayer-selection.json';
+var IO_TIMEOUT = 1500;
+var saving = false;
 
-var storage = null;
+var file = null;
 try {
-    storage = requireModule('@system.storage');
+    file = requireModule('@system.file');
 } catch (e) {
-    storage = null;
+    file = null;
 }
 
 var selection = {
@@ -20,7 +21,8 @@ var selection = {
     deviceName: '',
     returnUri: '',
     pendingOp: '',
-    pendingArgs: null
+    pendingArgs: null,
+    positions: {}
 };
 
 function hasOwn(obj, key) {
@@ -48,6 +50,7 @@ function applyRaw(raw) {
     selection.returnUri = '';
     selection.pendingOp = '';
     selection.pendingArgs = null;
+    selection.positions = {};
     if (!obj || typeof obj !== 'object') {
         return;
     }
@@ -63,6 +66,13 @@ function applyRaw(raw) {
     if (obj.pendingArgs && typeof obj.pendingArgs === 'object') {
         selection.pendingArgs = obj.pendingArgs;
     }
+    if (obj.positions && typeof obj.positions === 'object') {
+        for (var key in obj.positions) {
+            if (hasOwn(obj.positions, key)) {
+                selection.positions[key] = Math.max(0, Number(obj.positions[key]) || 0);
+            }
+        }
+    }
 }
 
 function serialize() {
@@ -76,7 +86,8 @@ function serialize() {
         deviceName: selection.deviceName,
         returnUri: selection.returnUri,
         pendingOp: selection.pendingOp,
-        pendingArgs: selection.pendingArgs
+        pendingArgs: selection.pendingArgs,
+        positions: selection.positions
     });
 }
 
@@ -87,37 +98,38 @@ selection.load = function (callback) {
             return;
         }
         finished = true;
-        applyRaw(value);
+        clearTimeout(timeout);
+        if (typeof value === 'string') {
+            applyRaw(value);
+        }
         if (typeof callback === 'function') {
             callback(selection);
         }
     }
-    if (!storage || typeof storage.get !== 'function') {
-        finish('');
-        return;
-    }
+    var timeout = setTimeout(finish, IO_TIMEOUT);
     try {
-        storage.get({
-            key: KEY,
-            default: '',
-            success: function (value) {
-                finish(value);
+        if (!file) {
+            finish();
+            return;
+        }
+        file.readText({
+            uri: URI,
+            success: function (result) {
+                finish(typeof result === 'string' ? result : result && result.text);
             },
-            fail: function () {
-                finish('');
-            }
+            fail: function () { finish(); }
         });
-        // Do not hang the UI if the platform never invokes a storage callback.
-        setTimeout(function () {
-            finish('');
-        }, 120);
     } catch (e) {
-        finish('');
+        finish();
     }
 };
 
-selection.save = function (patch) {
-    patch = patch || {};
+selection.save = function (patch, callback) {
+    if (saving || !file) {
+        if (callback) { callback(false); }
+        return;
+    }
+    var prior = serialize();
     for (var key in patch) {
         if (!hasOwn(patch, key)) {
             continue;
@@ -126,19 +138,71 @@ selection.save = function (patch) {
             selection.pendingArgs = patch.pendingArgs && typeof patch.pendingArgs === 'object' ? patch.pendingArgs : null;
         } else if (key === 'off') {
             selection.off = Math.max(0, Number(patch.off) || 0);
+        } else if (key === 'positions' && patch.positions && typeof patch.positions === 'object') {
+            for (var posKey in patch.positions) {
+                if (hasOwn(patch.positions, posKey)) {
+                    selection.positions[posKey] = Math.max(0, Number(patch.positions[posKey]) || 0);
+                }
+            }
         } else if (key === 'id' || key === 'name' || key === 'albumId' || key === 'albumName' ||
                    key === 'deviceId' || key === 'deviceName' || key === 'returnUri' || key === 'pendingOp') {
             selection[key] = String(patch[key] || '');
         }
     }
-    if (storage && typeof storage.set === 'function') {
-        try {
-            storage.set({ key: KEY, value: serialize() });
-        } catch (e) {
-            // Keep the in-page selection even if storage is unavailable.
+    saving = true;
+    var finished = false;
+    function finish(ok) {
+        if (finished) {
+            return;
         }
+        finished = true;
+        saving = false;
+        clearTimeout(timeout);
+        if (!ok) {
+            applyRaw(prior);
+        }
+        if (callback) { callback(ok); }
     }
-    return selection;
+    var timeout = setTimeout(function () { finish(false); }, IO_TIMEOUT);
+    try {
+        file.writeText({
+            uri: URI,
+            text: serialize(),
+            success: function () { finish(true); },
+            fail: function () { finish(false); }
+        });
+    } catch (e) {
+        finish(false);
+    }
+};
+
+selection.getPosition = function (key, fallback) {
+    var value = selection.positions[key];
+    if (value === undefined) {
+        return fallback || 0;
+    }
+    return Math.max(0, Number(value) || 0);
+};
+
+selection.setPosition = function (key, value) {
+    selection.positions[key] = Math.max(0, Number(value) || 0);
+};
+
+selection.navigate = function (router, uri, patch, onError) {
+    if (saving) {
+        return;
+    }
+    selection.save(patch, function (ok) {
+        if (!ok) {
+            onError('Could not save selection');
+            return;
+        }
+        try {
+            router.replace({ uri: uri });
+        } catch (e) {
+            onError('Navigation error');
+        }
+    });
 };
 
 export default selection;

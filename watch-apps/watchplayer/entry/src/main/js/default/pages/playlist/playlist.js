@@ -76,7 +76,7 @@ export default {
                 that.showErrorPanel('Playlist unavailable', 'Choose a playlist again');
                 return;
             }
-            that.load(0);
+            that.load(selection.getPosition('playlist', 0));
         });
     },
 
@@ -186,6 +186,7 @@ export default {
         this.prevColor = this.off >= PAGE ? '#ffffff' : '#555555';
         this.nextColor = this.hasMore ? '#ffffff' : '#555555';
         this.pageLabel = 'Page ' + (Math.floor(this.off / PAGE) + 1);
+        selection.setPosition('playlist', this.off);
         if (items.length === 0) {
             this.showErrorPanel('No tracks', 'Try another playlist');
         } else {
@@ -230,16 +231,13 @@ export default {
                 }
                 var code = (result && result.e) || 'api';
                 if (code === 'nodevice') {
-                    selection.save({
+                    selection.navigate(router, 'pages/devices/devices', {
                         pendingOp: 'playpl',
                         pendingArgs: baseArgs,
                         returnUri: 'pages/playlist/playlist'
+                    }, function (error) {
+                        that.err = error;
                     });
-                    try {
-                        router.replace({ uri: 'pages/devices/devices' });
-                    } catch (e) {
-                        that.err = 'Navigation error';
-                    }
                     return;
                 }
                 // Keep browsing available while idle or when a player command fails.
@@ -277,10 +275,9 @@ export default {
     },
 
     goLists() {
-        try {
-            router.replace({ uri: 'pages/playlists/playlists' });
-        } catch (e) {
-            this.err = 'Navigation error';
-        }
+        var that = this;
+        selection.navigate(router, 'pages/playlists/playlists', {}, function (error) {
+            that.err = error;
+        });
     }
 };

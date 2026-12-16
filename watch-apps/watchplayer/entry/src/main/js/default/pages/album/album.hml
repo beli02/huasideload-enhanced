@@ -1,7 +1,7 @@
 <div class="page">
   <div class="topbar">
     <div class="backbtn" onclick="goAlbums">
-      <text class="smallbtn">Albums</text>
+      <text class="smallbtn">Back</text>
     </div>
     <div class="gap8"></div>
     <text class="plname">{{albumName}}</text>

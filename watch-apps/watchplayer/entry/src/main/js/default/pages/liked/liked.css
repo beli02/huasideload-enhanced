@@ -1,4 +1,4 @@
-/* Watch Fit 4 Liked Songs page. Fixed 408x480 viewport; four 64px tappable rows,
+/* Watch Fit 4 Liked Songs page. Fixed 408x480 viewport; four 72px tappable rows,
    each with title and artist on separate lines; 376px safe content. */
 .page {
   width: 408px;
@@ -10,37 +10,37 @@
 
 .topbar {
   width: 376px;
-  height: 34px;
+  height: 44px;
   flex-direction: row;
   align-items: center;
-  margin-top: 12px;
+  margin-top: 10px;
 }
 
 .backbtn {
-  width: 104px;
-  height: 32px;
-  border-radius: 10px;
+  width: 96px;
+  height: 44px;
+  border-radius: 14px;
   background-color: #1c1c1c;
   justify-content: center;
   align-items: center;
 }
 
 .smallbtn {
-  width: 96px;
-  height: 24px;
-  font-size: 15px;
+  width: 88px;
+  height: 30px;
+  font-size: 16px;
   color: #ffffff;
   text-align: center;
 }
 
 .gap8 {
   width: 8px;
-  height: 32px;
+  height: 44px;
 }
 
 .title {
-  width: 264px;
-  height: 32px;
+  width: 272px;
+  height: 44px;
   font-size: 21px;
   color: #ffffff;
   text-align: left;
@@ -56,7 +56,7 @@
 
 .list {
   width: 376px;
-  height: 280px;
+  height: 312px;
   flex-direction: column;
   align-items: center;
   margin-top: 4px;
@@ -64,8 +64,8 @@
 
 .row {
   width: 376px;
-  height: 64px;
-  border-radius: 14px;
+  height: 72px;
+  border-radius: 16px;
   background-color: #171717;
   flex-direction: column;
   justify-content: center;
@@ -76,22 +76,22 @@
 .rowtitle {
   width: 348px;
   height: 30px;
-  font-size: 19px;
+  font-size: 20px;
   color: #ffffff;
   text-align: left;
 }
 
 .rowartist {
   width: 348px;
-  height: 20px;
-  font-size: 14px;
+  height: 22px;
+  font-size: 15px;
   color: #b3b3b3;
   text-align: left;
 }
 
 .statepanel {
   width: 376px;
-  height: 280px;
+  height: 312px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -127,15 +127,15 @@
 
 .navrow {
   width: 376px;
-  height: 44px;
+  height: 50px;
   flex-direction: row;
   align-items: center;
-  margin-top: 10px;
+  margin-top: 6px;
 }
 
 .navbtn {
   width: 112px;
-  height: 38px;
+  height: 48px;
   border-radius: 12px;
   background-color: #1c1c1c;
   justify-content: center;

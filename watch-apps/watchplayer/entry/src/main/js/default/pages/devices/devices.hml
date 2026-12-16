@@ -18,8 +18,6 @@
     <div class="row" show="{{show1}}" onclick="pick1"><text class="rowlabel">{{n1}}</text></div>
     <div class="row" show="{{show2}}" onclick="pick2"><text class="rowlabel">{{n2}}</text></div>
     <div class="row" show="{{show3}}" onclick="pick3"><text class="rowlabel">{{n3}}</text></div>
-    <div class="row" show="{{show4}}" onclick="pick4"><text class="rowlabel">{{n4}}</text></div>
-    <div class="row" show="{{show5}}" onclick="pick5"><text class="rowlabel">{{n5}}</text></div>
   </div>
 
   <div class="statepanel" show="{{showState}}">
@@ -28,6 +26,12 @@
     <div class="statebtn" onclick="doRefresh">
       <text class="smallbtn">Refresh</text>
     </div>
+  </div>
+
+  <div class="navrow" show="{{showNav}}">
+    <div class="navbtn" onclick="doPrev"><text class="navlabel" style="color: {{prevColor}};">Prev</text></div>
+    <text class="pagelabel">{{pageLabel}}</text>
+    <div class="navbtn" onclick="doNext"><text class="navlabel" style="color: {{nextColor}};">Next</text></div>
   </div>
 
   <text class="foot">{{footText}}</text>
