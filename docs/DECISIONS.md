@@ -152,3 +152,18 @@ Short, dated architectural/product decisions. The full reasoning lives in
   certificate/private key; `scripts/sign.sh` now pre-verifies the profile and
   prints its authorized device IDs. The old profile is kept only as a local
   `.wrong-udid.bak` and must not be used for builds.
+
+## 2026-12-16 — C5 watch UI fix (1.0.2)
+
+- **D-020 — Lite Wearable UI must use the verified fixed-pixel component/layout subset.**
+  1.0.1 installed/launched on the Fit 4 but rendered only the background and
+  title: percentage sizes, containers without explicit dimensions,
+  `padding`/`margin` shorthands, `flex-wrap`, `space-between` and other
+  non-sample CSS caused the rows/buttons to collapse. 1.0.2 uses a fixed 466×466
+  canvas with explicit pixel width/height on every div/text, static classes,
+  spacer-separated fixed two-column button rows, and only CSS properties seen in
+  the verified upstream samples. UI is static and renders before/independently
+  of companion state; all companion calls are wrapped in `try/catch` and
+  `init`/`err` rows display failures. Watch-only change; no iPhone companion,
+  certificate, p12 or profile changes. Signed 1.0.2 bin validated (`RESULT: OK`,
+  SHA-256 `cf6ab1bc…`); physical verification pending.

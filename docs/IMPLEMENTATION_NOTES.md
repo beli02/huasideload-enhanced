@@ -375,8 +375,8 @@ Implemented (on the existing Hello World WatchPlayer):
 - `pages/index/index` — splash page; `pages/main/main` — diagnostic UI
   (link/sid/rtt/reply/bytes/err + Ping, Slow 2s, Batch, Fail, Big, Clear).
 - `entry/src/main/config.json` — converted to the legacy Lite Wearable FA
-  schema (ability `default`, API compatible/target 6, version `1.0.1` /
-  `1000001`, pages `pages/index/index` + `pages/main/main`); icons regenerated
+  schema (ability `default`, API compatible/target 6, version `1.0.2` /
+  `1000002`, pages `pages/index/index` + `pages/main/main`); icons regenerated
   as 114×114 `icon.png` and 41×41 `icon_small.png`.
 - `scripts/build.sh` — uses the verified upstream legacy-Lite builder
   (`../huawei-watch-sideload-ios/tools/build-watch-app.sh`) with the installed
@@ -419,11 +419,27 @@ installed as `signing/WatchPlayerProfileDebug.p7b`. Verification:
 10:26:33 UTC, only device ID is the developer UDID above; leaf certificate is
 identical to before; existing p12/cert were reused. `scripts/sign.sh` now runs
 `verify-profile` before signing and prints the authorized device UDID(s).
-Latest signed artifact: `WatchPlayer.bin` (155,296 bytes, SHA-256
-`5baf0f1ce965bb878fa647e178a3aa39209793de6272995acd540c5c28526513`);
+**1.0.1 launched on the physical Fit 4 but the diagnostic UI was blank**
+(only blue background and the title rendered; no status rows/buttons).
+Root cause: the HML/CSS used layout features not supported by Lite Wearable
+(`width/height: 100%`, percentage button widths, containers/text without
+explicit pixel dimensions, `padding`/`margin` shorthands, `flex-wrap`,
+`justify-content: space-between`), so child blocks collapsed to zero size. The
+page was rewritten in 1.0.2 to the verified upstream sample shape: fixed
+466×466 canvas, explicit pixel width/height on every `div`/`text`, fixed
+two-column rows with a spacer, only verified CSS properties, static classes,
+and no pseudo-classes. UI is isolated from communication: all rows and six
+buttons are static, default binding values are ASCII, and `companion` init/
+actions are wrapped in `try/catch` with an always-visible `init` row plus an
+`err` line displaying failures on screen. No iPhone companion change, no
+signing change.
+
+Latest signed artifact (1.0.2): `WatchPlayer.bin` (157,307 bytes, SHA-256
+`cf6ab1bcb4dfafc3432239a9fb09bf80ddd4bd1329ec39aeeb430d0a55bbbd78`);
 `check-watch-bin.py` → **RESULT: OK**, bundle `com.vesstra.watchplayer`,
-version `1.0.1` / `1000001`; embedded profile contains only the developer UDID
-above. Physical install is still pending; this is the artifact to test.
+version `1.0.2` / `1000002`; embedded profile contains only the developer UDID
+above. Physical install/UI/communication test is still pending; this is the
+artifact to test.
 
 No iPhone-side or repo source change was needed for C5; the installed C4 IPA
 already contains the platform/Echo. **Physical install and C5 matrix are still
