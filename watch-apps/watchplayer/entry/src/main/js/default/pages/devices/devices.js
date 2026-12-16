@@ -21,6 +21,7 @@ export default {
         this.visible = false;
         this.companionReady = false;
         this.loading = false;
+        this.busy = false;
         this.devices = [];
         this.awaitingLink = false;
         var that = this;
@@ -30,7 +31,7 @@ export default {
                 if (!that.alive) {
                     return;
                 }
-                if (linked && that.awaitingLink && that.visible && !that.loading) {
+                if (linked && that.awaitingLink && that.visible && !that.loading && !that.busy) {
                     that.awaitingLink = false;
                     that.loadDevices();
                 }
@@ -44,22 +45,30 @@ export default {
 
     onShow() {
         this.visible = true;
+        this.busy = false;
         this.err = '';
-        this.footText = selection.deviceName ? ('Selected: ' + viewLib.truncateText(selection.deviceName, 26)) : 'Selected: Auto';
-        if (!this.companionReady) {
-            this.showError('Error', 'Could not start companion');
-            return;
-        }
-        try {
-            companion.onShow();
-            this.loadDevices();
-        } catch (e) {
-            this.showError('Error', 'Could not load devices');
-        }
+        var that = this;
+        selection.load(function () {
+            if (!that.alive || !that.visible) {
+                return;
+            }
+            that.updateFoot();
+            if (!that.companionReady) {
+                that.showError('Error', 'Could not start companion');
+                return;
+            }
+            try {
+                companion.onShow();
+                that.loadDevices();
+            } catch (e) {
+                that.showError('Error', 'Could not load devices');
+            }
+        });
     },
 
     onHide() {
         this.visible = false;
+        this.busy = false;
         try {
             companion.onHide();
         } catch (e) {
@@ -78,6 +87,16 @@ export default {
         }
     },
 
+    updateFoot() {
+        if (selection.deviceName) {
+            this.footText = 'Selected: ' + viewLib.truncateText(selection.deviceName, 24);
+        } else if (selection.pendingOp) {
+            this.footText = 'Choose a device to continue';
+        } else {
+            this.footText = 'Selected: Auto';
+        }
+    },
+
     showError(title, hint) {
         this.showList = false;
         this.showState = true;
@@ -86,7 +105,7 @@ export default {
     },
 
     loadDevices() {
-        if (!this.companionReady || !this.visible || this.loading) {
+        if (!this.companionReady || !this.visible || this.loading || this.busy) {
             return;
         }
         this.loading = true;
@@ -110,7 +129,7 @@ export default {
                     var code = (result && result.e) || 'api';
                     var state = viewLib.errorView(code);
                     that.showError(state.stateTitle, state.stateHint);
-                    that.err = viewLib.shortError(code);
+                    that.err = (code === 'timeout' || code === 'send' || code === 'net') ? 'Phone timeout' : viewLib.shortError(code);
                     that.awaitingLink = (state.mode === 'offline');
                 }
             }, { budget: 6000, priority: 1 });
@@ -124,7 +143,9 @@ export default {
         var devices = viewLib.controllableDevices(data);
         this.devices = devices;
         if (devices.length === 0) {
+            // Empty device list: distinct from command rejection and phone timeout.
             this.showError('Open Spotify on a device', 'Start Spotify on your iPhone');
+            this.err = '';
             return;
         }
         var labels = ['Auto (active device)'];
@@ -151,21 +172,104 @@ export default {
         this.showList = true;
         this.showState = false;
         this.awaitingLink = false;
+        this.err = '';
+        this.updateFoot();
     },
 
     pickAt(index) {
-        if (index === 0) {
-            selection.deviceId = '';
-            selection.deviceName = '';
-        } else {
+        if (this.busy) {
+            return;
+        }
+        var nextId = '';
+        var nextName = '';
+        if (index > 0) {
             var item = this.devices[index - 1];
             if (!item || !item.i) {
                 return;
             }
-            selection.deviceId = String(item.i);
-            selection.deviceName = String(item.n || 'Device');
+            nextId = String(item.i);
+            nextName = String(item.n || 'Device');
         }
-        this.leave();
+        var target = selection.returnUri || 'pages/player/player';
+        var pendingOp = selection.pendingOp || '';
+        var pendingArgs = selection.pendingArgs;
+        selection.save({
+            deviceId: nextId,
+            deviceName: nextName,
+            returnUri: ''
+        });
+        this.updateFoot();
+        if (pendingOp) {
+            this.executePending(target, pendingOp, pendingArgs, nextId);
+        } else {
+            // Standalone device tap: target is persisted and the caller confirms it
+            // (Now Playing shows "Selected: iPhone" and the next Resume action).
+            this.leave(target);
+        }
+    },
+
+    executePending(target, op, baseArgs, deviceId) {
+        if (!this.companionReady) {
+            this.leave(target);
+            return;
+        }
+        this.busy = true;
+        this.err = '';
+        this.footText = 'Selected: ' + viewLib.truncateText(selection.deviceName || 'Auto', 20) + ' - starting...';
+        var args = {};
+        if (baseArgs && typeof baseArgs === 'object') {
+            for (var key in baseArgs) {
+                if (Object.prototype.hasOwnProperty.call(baseArgs, key) && key !== 'd') {
+                    args[key] = baseArgs[key];
+                }
+            }
+        }
+        if (deviceId) {
+            args.d = deviceId;
+        }
+        var that = this;
+        try {
+            companion.command('sp', op, args, function (result) {
+                if (!that.alive) {
+                    return;
+                }
+                that.busy = false;
+                if (!that.visible) {
+                    return;
+                }
+                if (result && result.ok === 1) {
+                    selection.save({ pendingOp: '', pendingArgs: null, returnUri: '' });
+                    try {
+                        router.replace({ uri: 'pages/player/player' });
+                    } catch (e) {
+                        that.showError('Error', 'Could not open player');
+                    }
+                    return;
+                }
+                if (result && result.e === 'canceled') {
+                    that.updateFoot();
+                    return;
+                }
+                var code = (result && result.e) || 'api';
+                var rej = viewLib.commandRejection(code);
+                if (rej.kind === 'timeout') {
+                    // Phone timeout: distinct from an empty device list and Spotify rejection.
+                    that.showError(rej.title, rej.hint);
+                    that.err = 'Phone timeout';
+                    that.awaitingLink = true;
+                    return;
+                }
+                // Spotify command rejection: keep the device list + pending intent for retry.
+                that.showList = true;
+                that.showState = false;
+                that.err = rej.title + ': ' + rej.hint;
+                that.footText = 'Selected: ' + viewLib.truncateText(selection.deviceName || 'Auto', 18) + ' - try another';
+                that.awaitingLink = false;
+            }, { budget: 8000 });
+        } catch (e) {
+            this.busy = false;
+            this.showError('Error', 'Tap Refresh');
+        }
     },
 
     pick0() { this.pickAt(0); },
@@ -175,22 +279,23 @@ export default {
     pick4() { this.pickAt(4); },
     pick5() { this.pickAt(5); },
 
-    leave() {
-        var target = selection.returnUri || 'pages/player/player';
-        selection.returnUri = '';
+    leave(target) {
+        var uri = target || 'pages/player/player';
         try {
-            router.replace({ uri: target });
+            router.replace({ uri: uri });
         } catch (e) {
-            this.showError('Error', 'Could not open player');
+            this.showError('Error', 'Could not open page');
         }
     },
 
     goBack() {
-        this.leave();
+        var target = selection.returnUri || 'pages/player/player';
+        selection.save({ returnUri: '', pendingOp: '', pendingArgs: null });
+        this.leave(target);
     },
 
     doRefresh() {
-        if (!this.loading) {
+        if (!this.loading && !this.busy) {
             this.loadDevices();
         }
     }

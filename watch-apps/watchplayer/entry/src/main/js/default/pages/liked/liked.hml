@@ -10,14 +10,10 @@
   <text class="errline">{{err}}</text>
 
   <div class="list" show="{{showList}}">
-    <div class="row" show="{{show0}}" onclick="open0"><text class="rowlabel">{{n0}}</text></div>
-    <div class="row" show="{{show1}}" onclick="open1"><text class="rowlabel">{{n1}}</text></div>
-    <div class="row" show="{{show2}}" onclick="open2"><text class="rowlabel">{{n2}}</text></div>
-    <div class="row" show="{{show3}}" onclick="open3"><text class="rowlabel">{{n3}}</text></div>
-    <div class="row" show="{{show4}}" onclick="open4"><text class="rowlabel">{{n4}}</text></div>
-    <div class="row" show="{{show5}}" onclick="open5"><text class="rowlabel">{{n5}}</text></div>
-    <div class="row" show="{{show6}}" onclick="open6"><text class="rowlabel">{{n6}}</text></div>
-    <div class="row" show="{{show7}}" onclick="open7"><text class="rowlabel">{{n7}}</text></div>
+    <div class="row" show="{{show0}}" onclick="open0"><text class="rowtitle">{{n0}}</text><text class="rowartist">{{a0}}</text></div>
+    <div class="row" show="{{show1}}" onclick="open1"><text class="rowtitle">{{n1}}</text><text class="rowartist">{{a1}}</text></div>
+    <div class="row" show="{{show2}}" onclick="open2"><text class="rowtitle">{{n2}}</text><text class="rowartist">{{a2}}</text></div>
+    <div class="row" show="{{show3}}" onclick="open3"><text class="rowtitle">{{n3}}</text><text class="rowartist">{{a3}}</text></div>
   </div>
 
   <div class="statepanel" show="{{showState}}">

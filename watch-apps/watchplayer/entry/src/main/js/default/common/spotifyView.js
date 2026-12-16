@@ -289,6 +289,28 @@ function controllableDevices(data) {
     return out;
 }
 
+// Distinguishes an empty device list, a Spotify command rejection and a phone timeout.
+function idleDeviceState(hasControllable, hasSelection) {
+    if (hasSelection) {
+        return { title: 'No active playback', hint: 'Next: tap Resume' };
+    }
+    if (hasControllable) {
+        return { title: 'No active playback', hint: 'Choose a device in Devices' };
+    }
+    return { title: 'Open Spotify on a device', hint: 'Start Spotify on your iPhone' };
+}
+
+function commandRejection(code) {
+    if (code === 'timeout' || code === 'send' || code === 'net' || code === 'nosession') {
+        return { kind: 'timeout', title: 'Disconnected', hint: 'Open HuaSideload on iPhone' };
+    }
+    if (code === 'nodevice') {
+        return { kind: 'spotify', title: 'Playback rejected', hint: 'Device unavailable' };
+    }
+    var state = errorState(code || 'api');
+    return { kind: 'spotify', title: 'Playback rejected', hint: state.title };
+}
+
 export default {
     PROGRESS_WIDTH: PROGRESS_WIDTH,
     formatTime: formatTime,
@@ -302,5 +324,7 @@ export default {
     pageHasMore: pageHasMore,
     pageItems: pageItems,
     deviceItems: deviceItems,
-    controllableDevices: controllableDevices
+    controllableDevices: controllableDevices,
+    idleDeviceState: idleDeviceState,
+    commandRejection: commandRejection
 };

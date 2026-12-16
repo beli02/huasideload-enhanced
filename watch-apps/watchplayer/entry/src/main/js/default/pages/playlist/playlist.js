@@ -3,6 +3,8 @@ import companion from '../../common/companion.js';
 import viewLib from '../../common/spotifyView.js';
 import selection from '../../common/selection.js';
 
+var PAGE = 4;
+
 export default {
     data: {
         playlistName: 'Playlist',
@@ -11,9 +13,9 @@ export default {
         showState: true,
         stateTitle: 'Loading',
         stateHint: 'Loading tracks',
-        n0: '', n1: '', n2: '', n3: '', n4: '', n5: '', n6: '', n7: '',
+        n0: '', n1: '', n2: '', n3: '',
+        a0: '', a1: '', a2: '', a3: '',
         show0: false, show1: false, show2: false, show3: false,
-        show4: false, show5: false, show6: false, show7: false,
         playBg: '#1db954',
         playFg: '#0b0b0b',
         playLabel: 'Play playlist',
@@ -39,7 +41,7 @@ export default {
                 if (!that.alive) {
                     return;
                 }
-                if (linked && that.awaitingLink && that.visible && !that.busy) {
+                if (linked && that.awaitingLink && that.visible && !that.busy && !that.loading) {
                     that.awaitingLink = false;
                     that.load(that.off);
                 }
@@ -53,22 +55,29 @@ export default {
 
     onShow() {
         this.visible = true;
+        this.busy = false;
         this.err = '';
-        this.playlistName = viewLib.truncateText(selection.name || 'Playlist', 24);
-        if (!this.companionReady) {
-            this.showErrorPanel('Error', 'Could not start companion');
-            return;
-        }
-        try {
-            companion.onShow();
-        } catch (e) {
-            // Ignore lifecycle errors.
-        }
-        if (!selection.id) {
-            this.showErrorPanel('Playlist unavailable', 'Choose a playlist again');
-            return;
-        }
-        this.load(0);
+        var that = this;
+        selection.load(function () {
+            if (!that.alive || !that.visible) {
+                return;
+            }
+            that.playlistName = viewLib.truncateText(selection.name || 'Playlist', 24);
+            if (!that.companionReady) {
+                that.showErrorPanel('Error', 'Could not start companion');
+                return;
+            }
+            try {
+                companion.onShow();
+            } catch (e) {
+                // Ignore lifecycle errors.
+            }
+            if (!selection.id) {
+                that.showErrorPanel('Playlist unavailable', 'Choose a playlist again');
+                return;
+            }
+            that.load(0);
+        });
     },
 
     onHide() {
@@ -116,7 +125,7 @@ export default {
     },
 
     load(offset) {
-        if (!this.companionReady || !this.visible || !selection.id) {
+        if (!this.companionReady || !this.visible || !selection.id || this.loading) {
             return;
         }
         if (offset < 0) {
@@ -142,14 +151,13 @@ export default {
                 } else {
                     var code = (result && result.e) || 'api';
                     if (code === 'api') {
-                        // Editorial/restricted playlists may return 404 for items; playback is separate.
                         that.showErrorPanel('Playlist unavailable', 'Try Play playlist or another list');
                     } else {
                         var state = viewLib.errorView(code);
                         that.showErrorPanel(state.stateTitle, state.stateHint);
                         that.awaitingLink = (state.mode === 'offline');
                     }
-                    that.err = viewLib.shortError(code);
+                    that.err = (code === 'timeout' || code === 'send' || code === 'net') ? 'Phone timeout' : viewLib.shortError(code);
                 }
             }, { budget: 6000, priority: 1 });
         } catch (e) {
@@ -163,30 +171,22 @@ export default {
         this.rows = items;
         this.off = Math.max(0, Number(data.off) || requestedOffset || 0);
         this.hasMore = viewLib.pageHasMore(data);
-        var labels = [];
-        for (var i = 0; i < items.length; i++) {
-            labels.push(viewLib.trackLabel(items[i].n, items[i].a));
-        }
-        this.n0 = labels.length > 0 ? labels[0] : '';
-        this.n1 = labels.length > 1 ? labels[1] : '';
-        this.n2 = labels.length > 2 ? labels[2] : '';
-        this.n3 = labels.length > 3 ? labels[3] : '';
-        this.n4 = labels.length > 4 ? labels[4] : '';
-        this.n5 = labels.length > 5 ? labels[5] : '';
-        this.n6 = labels.length > 6 ? labels[6] : '';
-        this.n7 = labels.length > 7 ? labels[7] : '';
-        this.show0 = labels.length > 0;
-        this.show1 = labels.length > 1;
-        this.show2 = labels.length > 2;
-        this.show3 = labels.length > 3;
-        this.show4 = labels.length > 4;
-        this.show5 = labels.length > 5;
-        this.show6 = labels.length > 6;
-        this.show7 = labels.length > 7;
-        this.prevColor = this.off >= 8 ? '#ffffff' : '#555555';
+        this.n0 = items.length > 0 ? viewLib.truncateText(items[0].n || 'Unavailable', 30) : '';
+        this.n1 = items.length > 1 ? viewLib.truncateText(items[1].n || 'Unavailable', 30) : '';
+        this.n2 = items.length > 2 ? viewLib.truncateText(items[2].n || 'Unavailable', 30) : '';
+        this.n3 = items.length > 3 ? viewLib.truncateText(items[3].n || 'Unavailable', 30) : '';
+        this.a0 = items.length > 0 ? viewLib.truncateText(items[0].a || '', 34) : '';
+        this.a1 = items.length > 1 ? viewLib.truncateText(items[1].a || '', 34) : '';
+        this.a2 = items.length > 2 ? viewLib.truncateText(items[2].a || '', 34) : '';
+        this.a3 = items.length > 3 ? viewLib.truncateText(items[3].a || '', 34) : '';
+        this.show0 = items.length > 0;
+        this.show1 = items.length > 1;
+        this.show2 = items.length > 2;
+        this.show3 = items.length > 3;
+        this.prevColor = this.off >= PAGE ? '#ffffff' : '#555555';
         this.nextColor = this.hasMore ? '#ffffff' : '#555555';
-        this.pageLabel = 'Page ' + (Math.floor(this.off / 8) + 1);
-        if (labels.length === 0) {
+        this.pageLabel = 'Page ' + (Math.floor(this.off / PAGE) + 1);
+        if (items.length === 0) {
             this.showErrorPanel('No tracks', 'Try another playlist');
         } else {
             this.showList = true;
@@ -200,12 +200,13 @@ export default {
             return;
         }
         var position = index < 0 ? 0 : this.off + index;
-        this.err = '';
-        this.setBusy(true);
-        var args = { u: 'spotify:playlist:' + selection.id, off: position };
+        var baseArgs = { u: 'spotify:playlist:' + selection.id, off: position };
+        var args = { u: baseArgs.u, off: baseArgs.off };
         if (selection.deviceId) {
             args.d = selection.deviceId;
         }
+        this.err = '';
+        this.setBusy(true);
         var that = this;
         try {
             companion.command('sp', 'playpl', args, function (result) {
@@ -228,13 +229,26 @@ export default {
                     return;
                 }
                 var code = (result && result.e) || 'api';
+                if (code === 'nodevice') {
+                    selection.save({
+                        pendingOp: 'playpl',
+                        pendingArgs: baseArgs,
+                        returnUri: 'pages/playlist/playlist'
+                    });
+                    try {
+                        router.replace({ uri: 'pages/devices/devices' });
+                    } catch (e) {
+                        that.err = 'Navigation error';
+                    }
+                    return;
+                }
                 // Keep browsing available while idle or when a player command fails.
-                that.err = viewLib.shortError(code);
+                that.err = (code === 'timeout' || code === 'send' || code === 'net') ? 'Phone timeout' : viewLib.shortError(code);
                 that.awaitingLink = (code === 'timeout' || code === 'send' || code === 'net');
             }, { budget: 8000 });
         } catch (e) {
             this.setBusy(false);
-            this.showErrorPanel('Error', 'Tap Refresh');
+            this.err = 'Playback error';
         }
     },
 
@@ -243,26 +257,22 @@ export default {
     open1() { this.playAt(1); },
     open2() { this.playAt(2); },
     open3() { this.playAt(3); },
-    open4() { this.playAt(4); },
-    open5() { this.playAt(5); },
-    open6() { this.playAt(6); },
-    open7() { this.playAt(7); },
 
-    doRetry() {
+    doRefresh() {
         if (!this.loading && !this.busy) {
             this.load(this.off);
         }
     },
 
     doPrev() {
-        if (!this.loading && !this.busy && this.off >= 8) {
-            this.load(this.off - 8);
+        if (!this.loading && !this.busy && this.off >= PAGE) {
+            this.load(this.off - PAGE);
         }
     },
 
     doNext() {
         if (!this.loading && !this.busy && this.hasMore) {
-            this.load(this.off + 8);
+            this.load(this.off + PAGE);
         }
     },
 

@@ -3,6 +3,8 @@ import companion from '../../common/companion.js';
 import viewLib from '../../common/spotifyView.js';
 import selection from '../../common/selection.js';
 
+var PAGE = 4;
+
 export default {
     data: {
         albumName: 'Album',
@@ -11,9 +13,9 @@ export default {
         showState: true,
         stateTitle: 'Loading',
         stateHint: 'Loading album tracks',
-        n0: '', n1: '', n2: '', n3: '', n4: '', n5: '', n6: '', n7: '',
+        n0: '', n1: '', n2: '', n3: '',
+        a0: '', a1: '', a2: '', a3: '',
         show0: false, show1: false, show2: false, show3: false,
-        show4: false, show5: false, show6: false, show7: false,
         playBg: '#1db954',
         playFg: '#0b0b0b',
         playLabel: 'Play album',
@@ -53,22 +55,29 @@ export default {
 
     onShow() {
         this.visible = true;
+        this.busy = false;
         this.err = '';
-        this.albumName = viewLib.truncateText(selection.albumName || 'Album', 24);
-        if (!this.companionReady) {
-            this.showErrorPanel('Error', 'Could not start companion');
-            return;
-        }
-        try {
-            companion.onShow();
-        } catch (e) {
-            // Ignore lifecycle errors.
-        }
-        if (!selection.albumId) {
-            this.showErrorPanel('Album unavailable', 'Choose an album again');
-            return;
-        }
-        this.load(0);
+        var that = this;
+        selection.load(function () {
+            if (!that.alive || !that.visible) {
+                return;
+            }
+            that.albumName = viewLib.truncateText(selection.albumName || 'Album', 24);
+            if (!that.companionReady) {
+                that.showErrorPanel('Error', 'Could not start companion');
+                return;
+            }
+            try {
+                companion.onShow();
+            } catch (e) {
+                // Ignore lifecycle errors.
+            }
+            if (!selection.albumId) {
+                that.showErrorPanel('Album unavailable', 'Choose an album again');
+                return;
+            }
+            that.load(0);
+        });
     },
 
     onHide() {
@@ -143,7 +152,7 @@ export default {
                     var code = (result && result.e) || 'api';
                     var state = viewLib.errorView(code);
                     that.showErrorPanel(state.stateTitle, state.stateHint);
-                    that.err = viewLib.shortError(code);
+                    that.err = (code === 'timeout' || code === 'send' || code === 'net') ? 'Phone timeout' : viewLib.shortError(code);
                     that.awaitingLink = (state.mode === 'offline');
                 }
             }, { budget: 6000, priority: 1 });
@@ -158,30 +167,22 @@ export default {
         this.rows = items;
         this.off = Math.max(0, Number(data.off) || requestedOffset || 0);
         this.hasMore = viewLib.pageHasMore(data);
-        var labels = [];
-        for (var i = 0; i < items.length; i++) {
-            labels.push(viewLib.truncateText(viewLib.trackLabel(items[i].n, items[i].a), 34));
-        }
-        this.n0 = labels.length > 0 ? labels[0] : '';
-        this.n1 = labels.length > 1 ? labels[1] : '';
-        this.n2 = labels.length > 2 ? labels[2] : '';
-        this.n3 = labels.length > 3 ? labels[3] : '';
-        this.n4 = labels.length > 4 ? labels[4] : '';
-        this.n5 = labels.length > 5 ? labels[5] : '';
-        this.n6 = labels.length > 6 ? labels[6] : '';
-        this.n7 = labels.length > 7 ? labels[7] : '';
-        this.show0 = labels.length > 0;
-        this.show1 = labels.length > 1;
-        this.show2 = labels.length > 2;
-        this.show3 = labels.length > 3;
-        this.show4 = labels.length > 4;
-        this.show5 = labels.length > 5;
-        this.show6 = labels.length > 6;
-        this.show7 = labels.length > 7;
-        this.prevColor = this.off >= 8 ? '#ffffff' : '#555555';
+        this.n0 = items.length > 0 ? viewLib.truncateText(items[0].n || 'Unavailable', 30) : '';
+        this.n1 = items.length > 1 ? viewLib.truncateText(items[1].n || 'Unavailable', 30) : '';
+        this.n2 = items.length > 2 ? viewLib.truncateText(items[2].n || 'Unavailable', 30) : '';
+        this.n3 = items.length > 3 ? viewLib.truncateText(items[3].n || 'Unavailable', 30) : '';
+        this.a0 = items.length > 0 ? viewLib.truncateText(items[0].a || '', 34) : '';
+        this.a1 = items.length > 1 ? viewLib.truncateText(items[1].a || '', 34) : '';
+        this.a2 = items.length > 2 ? viewLib.truncateText(items[2].a || '', 34) : '';
+        this.a3 = items.length > 3 ? viewLib.truncateText(items[3].a || '', 34) : '';
+        this.show0 = items.length > 0;
+        this.show1 = items.length > 1;
+        this.show2 = items.length > 2;
+        this.show3 = items.length > 3;
+        this.prevColor = this.off >= PAGE ? '#ffffff' : '#555555';
         this.nextColor = this.hasMore ? '#ffffff' : '#555555';
-        this.pageLabel = 'Page ' + (Math.floor(this.off / 8) + 1);
-        if (labels.length === 0) {
+        this.pageLabel = 'Page ' + (Math.floor(this.off / PAGE) + 1);
+        if (items.length === 0) {
             this.showErrorPanel('No tracks', 'Try another album');
         } else {
             this.showList = true;
@@ -195,7 +196,8 @@ export default {
             return;
         }
         var position = index < 0 ? 0 : this.off + index;
-        var args = { c: 'spotify:album:' + selection.albumId, off: position };
+        var baseArgs = { c: 'spotify:album:' + selection.albumId, off: position };
+        var args = { c: baseArgs.c, off: baseArgs.off };
         if (selection.deviceId) {
             args.d = selection.deviceId;
         }
@@ -223,7 +225,21 @@ export default {
                     return;
                 }
                 var code = (result && result.e) || 'api';
-                that.err = viewLib.shortError(code);
+                if (code === 'nodevice') {
+                    selection.save({
+                        pendingOp: 'play',
+                        pendingArgs: baseArgs,
+                        returnUri: 'pages/album/album'
+                    });
+                    try {
+                        router.replace({ uri: 'pages/devices/devices' });
+                    } catch (e) {
+                        that.err = 'Navigation error';
+                    }
+                    return;
+                }
+                that.err = (code === 'timeout' || code === 'send' || code === 'net') ? 'Phone timeout' : viewLib.shortError(code);
+                that.awaitingLink = (code === 'timeout' || code === 'send' || code === 'net');
             }, { budget: 8000 });
         } catch (e) {
             this.setBusy(false);
@@ -236,10 +252,6 @@ export default {
     open1() { this.playAt(1); },
     open2() { this.playAt(2); },
     open3() { this.playAt(3); },
-    open4() { this.playAt(4); },
-    open5() { this.playAt(5); },
-    open6() { this.playAt(6); },
-    open7() { this.playAt(7); },
 
     doRefresh() {
         if (!this.loading && !this.busy) {
@@ -248,14 +260,14 @@ export default {
     },
 
     doPrev() {
-        if (!this.loading && !this.busy && this.off >= 8) {
-            this.load(this.off - 8);
+        if (!this.loading && !this.busy && this.off >= PAGE) {
+            this.load(this.off - PAGE);
         }
     },
 
     doNext() {
         if (!this.loading && !this.busy && this.hasMore) {
-            this.load(this.off + 8);
+            this.load(this.off + PAGE);
         }
     },
 

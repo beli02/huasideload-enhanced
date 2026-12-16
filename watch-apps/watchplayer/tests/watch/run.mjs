@@ -1069,6 +1069,126 @@ test('Spotify 1.0.6 Library flow: liked songs, saved albums, album tracks and de
     }
 });
 
+test('Selection persists across page modules; picker pending play carries target and device_id', async () => {
+    const store = {};
+    const fakeStorage = {
+        get(opts) {
+            if (Object.prototype.hasOwnProperty.call(store, opts.key)) {
+                opts.success(store[opts.key]);
+            } else {
+                opts.success(opts.default || '');
+            }
+        },
+        set(opts) {
+            store[opts.key] = String(opts.value);
+        }
+    };
+    const originalRequire = globalThis.requireModule;
+    globalThis.requireModule = function (name) {
+        if (name === '@system.storage') {
+            return fakeStorage;
+        }
+        return currentEngine;
+    };
+    const dir1 = copyWatchSources(['selection.js']);
+    const dir2 = copyWatchSources(['selection.js']);
+    const { engine, state } = makeEngine();
+    const { companion, dir: compDir } = await loadCompanion(engine);
+    const { view: viewLib, dir: viewDir } = await loadSpotifyView();
+    globalThis.requireModule = function (name) {
+        if (name === '@system.storage') {
+            return fakeStorage;
+        }
+        return currentEngine;
+    };
+    try {
+        const selA = (await import(pathToFileURL(path.join(dir1, 'selection.js')).href)).default;
+        const selB = (await import(pathToFileURL(path.join(dir2, 'selection.js')).href)).default;
+        await new Promise(resolve => selA.load(resolve));
+        assert.equal(selA.deviceId, '');
+        selA.save({ deviceId: 'dev-iphone', deviceName: 'iPhone', returnUri: 'pages/liked/liked',
+                    pendingOp: 'play', pendingArgs: { u: 'spotify:track:t1' } });
+        // A different page module instance must load the persisted selection.
+        await new Promise(resolve => selB.load(resolve));
+        assert.equal(selB.deviceId, 'dev-iphone');
+        assert.equal(selB.deviceName, 'iPhone');
+        assert.equal(selB.pendingOp, 'play');
+        assert.deepEqual(selB.pendingArgs, { u: 'spotify:track:t1' });
+        assert.equal(selB.returnUri, 'pages/liked/liked');
+
+        // Distinct idle/empty/rejection/timeout wording.
+        assert.equal(viewLib.idleDeviceState(false, false).title, 'Open Spotify on a device');
+        assert.equal(viewLib.idleDeviceState(true, true).hint, 'Next: tap Resume');
+        assert.equal(viewLib.commandRejection('nodevice').title, 'Playback rejected');
+        assert.equal(viewLib.commandRejection('nodevice').kind, 'spotify');
+        assert.equal(viewLib.commandRejection('timeout').title, 'Disconnected');
+        assert.equal(viewLib.commandRejection('timeout').kind, 'timeout');
+        assert.equal(viewLib.idleDeviceState(false, false).title !== viewLib.errorView('timeout').stateTitle, true);
+
+        // Picker confirms the chosen device and sends the pending intent with device_id.
+        await startCompanion(companion);
+        companion.openSession();
+        const snapshot = {
+            p: 1, ti: 'Liked One', ar: 'Artist A', du: 180_000, po: 0, vo: 50,
+            dv: 'iPhone', xp: 1, av: 1, no: 0, ad: 0, lk: 1, x: 0, st: 0, nx: 10_000
+        };
+        state.onSend = msg => {
+            if (msg.op === 'play') {
+                return { respondWith: { ok: 1, d: snapshot } };
+            }
+            return { respondWith: { ok: 1, d: {} } };
+        };
+        const args = Object.assign({}, selB.pendingArgs, { d: selB.deviceId });
+        const played = await new Promise(resolve => companion.command('sp', selB.pendingOp, args, resolve, { budget: 8000 }));
+        assert.equal(played.ok, 1);
+        const frame = frameOf(state.sent, state.sent.length - 1);
+        assert.equal(frame.op, 'play');
+        assert.equal(frame.dl, 7000);
+        assert.ok(frame.cid);
+        assert.deepEqual(frame.a, { u: 'spotify:track:t1', d: 'dev-iphone' });
+        const ready = viewLib.snapshotView(played.d, 1000);
+        assert.equal(ready.mode, 'ready');
+        assert.equal(ready.playLabel, 'Pause');
+
+        // Standalone selection persists with no pending intent; player shows Selected + Resume hint.
+        selB.save({ pendingOp: '', pendingArgs: null, returnUri: '' });
+        await new Promise(resolve => selA.load(resolve));
+        assert.equal(selA.deviceId, 'dev-iphone');
+        assert.equal(selA.pendingOp, '');
+        assert.equal(viewLib.idleDeviceState(true, true).hint, 'Next: tap Resume');
+    } finally {
+        globalThis.requireModule = originalRequire;
+        companion.end();
+        fs.rmSync(dir1, { recursive: true, force: true });
+        fs.rmSync(dir2, { recursive: true, force: true });
+        fs.rmSync(compDir, { recursive: true, force: true });
+        fs.rmSync(viewDir, { recursive: true, force: true });
+    }
+});
+
+test('Track pages use four 64px two-line rows, paging by 4, and inset Now Playing header/footer', async () => {
+    for (const name of ['liked', 'album', 'playlist']) {
+        const hml = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages', name, name + '.hml'), 'utf8');
+        const css = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages', name, name + '.css'), 'utf8');
+        const js = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages', name, name + '.js'), 'utf8');
+        assert.ok(hml.includes('rowtitle') && hml.includes('rowartist'), name + ' must render title/artist lines');
+        assert.ok(hml.includes('{{n0}}') && hml.includes('{{a0}}') && hml.includes('show4') === false,
+            name + ' must have four rows');
+        assert.ok(/\.row\s*\{[^}]*height:\s*64px/s.test(css), name + ' rows must be 64px high');
+        assert.ok(js.includes('var PAGE = 4;') && js.includes('this.off - PAGE') && js.includes('this.off + PAGE'),
+            name + ' must page by 4');
+    }
+    const playerCss = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages/player/player.css'), 'utf8');
+    assert.ok(/\.topbar\s*\{[^}]*width:\s*360px[^}]*margin-top:\s*14px/s.test(playerCss),
+        'Now Playing header must be inset from top corners');
+    assert.ok(/\.bottomrow\s*\{[^}]*width:\s*360px/s.test(playerCss) &&
+              /\.hintline\s*\{[^}]*width:\s*360px/s.test(playerCss),
+        'Now Playing footer must be inset from corners');
+    const playerHml = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages/player/player.hml'), 'utf8');
+    assert.ok(playerHml.includes('stateselected') && playerHml.includes('{{stateSelected}}'),
+        'Now Playing idle panel must show Selected device');
+});
+
 function assertEqualsNumber(actual, expected) {
     assert.ok(Math.abs(actual - expected) < 0.001, actual + ' !== ' + expected);
 }

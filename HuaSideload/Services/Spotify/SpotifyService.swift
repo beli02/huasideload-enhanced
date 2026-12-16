@@ -43,6 +43,8 @@ final class SpotifyService: CompanionService, ObservableObject {
     private weak var host: CompanionServiceHost?
     private weak var registry: ServiceRegistry?
     private let pageLimit = 8
+    // Track lists use 64px two-line rows on Fit 4, so only 4 items per page.
+    private let trackPageLimit = 4
     private let maxLikedEntries = 16
 
     private struct PlaybackCache {
@@ -393,9 +395,9 @@ final class SpotifyService: CompanionService, ObservableObject {
         do {
             let page = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
                 try await api.fetchPlaylistItems(token: token, playlistID: playlistID, offset: offset,
-                                                 limit: self.pageLimit, budget: requestBudget)
+                                                 limit: self.trackPageLimit, budget: requestBudget)
             }
-            let entries: [SpotifyPlaylistItem] = page.items.prefix(self.pageLimit).map { entry in
+            let entries: [SpotifyPlaylistItem] = page.items.prefix(self.trackPageLimit).map { entry in
                 // December 2026 Personal tier: Get Playlist Items uses `item`; older payloads had `track`.
                 let item = (entry["item"] as? [String: Any]) ?? (entry["track"] as? [String: Any])
                 guard let item else {
@@ -431,9 +433,9 @@ final class SpotifyService: CompanionService, ObservableObject {
         counters.likedRequests += 1
         do {
             let page = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
-                try await api.fetchLikedTracks(token: token, offset: offset, limit: self.pageLimit, budget: requestBudget)
+                try await api.fetchLikedTracks(token: token, offset: offset, limit: self.trackPageLimit, budget: requestBudget)
             }
-            let entries: [SpotifyPlaylistItem] = page.items.prefix(self.pageLimit).map { wrapper in
+            let entries: [SpotifyPlaylistItem] = page.items.prefix(self.trackPageLimit).map { wrapper in
                 let track = (wrapper["track"] as? [String: Any]) ?? (wrapper["item"] as? [String: Any])
                 guard let track else {
                     return SpotifyPlaylistItem(id: "", name: "Unavailable", artist: "")
@@ -491,9 +493,9 @@ final class SpotifyService: CompanionService, ObservableObject {
         do {
             let page = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
                 try await api.fetchAlbumTracks(token: token, albumID: albumID, offset: offset,
-                                               limit: self.pageLimit, budget: requestBudget)
+                                               limit: self.trackPageLimit, budget: requestBudget)
             }
-            let entries: [SpotifyPlaylistItem] = page.items.prefix(self.pageLimit).map { track in
+            let entries: [SpotifyPlaylistItem] = page.items.prefix(self.trackPageLimit).map { track in
                 let isLocal = SpotifyPlaybackMapper.boolValue(track["is_local"])
                 var id = SpotifyPlaybackMapper.stringValue(track["id"])
                 if isLocal || !SpotifyConfig.isValidPlaylistID(id) { id = "" }

@@ -312,3 +312,15 @@ Short, dated architectural/product decisions. The full reasoning lives in
   `off` position + optional `device_id`. Command dedupe/serialization,
   adaptive polling and browsing-while-idle remain unchanged; 1.0.5 artifacts
   are kept separately from 1.0.6.
+
+## 2026-12-16 — WatchPlayer 1.0.7 hardware fixes
+
+- **D-032 — Persist selection across Lite pages via `@system.storage`, not
+  module state.** Each page has its own JS module runtime, so selection is
+  stored as a small JSON string (`wpSel`) and loaded in onShow. Device picker
+  carries pending play intent (`pendingOp`/`pendingArgs`) and executes it with
+  `device_id`; standalone selection returns to a visible **Selected: iPhone** +
+  Resume next action; idle transition revalidates the target once. Empty device
+  list, Spotify command rejection and phone timeout have distinct UI states.
+  Track lists use 4×64px tappable two-line rows and backend pages of 4;
+  Now Playing header/footer inset to 360px content / 14px top margin.

@@ -49,16 +49,22 @@ export default {
     onShow() {
         this.visible = true;
         this.err = '';
-        if (!this.companionReady) {
-            this.showErrorPanel('Error', 'Could not start companion');
-            return;
-        }
-        try {
-            companion.onShow();
-            this.load(0);
-        } catch (e) {
-            this.showErrorPanel('Error', 'Could not load saved albums');
-        }
+        var that = this;
+        selection.load(function () {
+            if (!that.alive || !that.visible) {
+                return;
+            }
+            if (!that.companionReady) {
+                that.showErrorPanel('Error', 'Could not start companion');
+                return;
+            }
+            try {
+                companion.onShow();
+                that.load(0);
+            } catch (e) {
+                that.showErrorPanel('Error', 'Could not load saved albums');
+            }
+        });
     },
 
     onHide() {
@@ -175,9 +181,14 @@ export default {
             this.err = 'Unavailable album';
             return;
         }
-        selection.albumId = String(row.i);
-        selection.albumName = String(row.n || 'Album');
-        selection.off = 0;
+        selection.save({
+            albumId: String(row.i),
+            albumName: String(row.n || 'Album'),
+            off: 0,
+            pendingOp: '',
+            pendingArgs: null,
+            returnUri: ''
+        });
         try {
             router.replace({ uri: 'pages/album/album' });
         } catch (e) {

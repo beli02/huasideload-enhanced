@@ -49,6 +49,7 @@
   <div class="statepanel" show="{{showState}}">
     <text class="statetitle">{{stateTitle}}</text>
     <text class="statehint">{{stateHint}}</text>
+    <text class="stateselected" show="{{showSelected}}">{{stateSelected}}</text>
     <div class="statebuttons" style="width: {{stateButtonsWidth}}px;">
       <div class="statebtn" onclick="doRefresh">
         <text class="smallbtn">Refresh</text>

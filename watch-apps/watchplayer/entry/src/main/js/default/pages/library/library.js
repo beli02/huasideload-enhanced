@@ -8,9 +8,15 @@ export default {
     },
 
     onShow() {
-        this.footText = selection.deviceName
-            ? ('Device: ' + viewLib.truncateText(selection.deviceName, 26))
-            : 'Device: Auto';
+        var that = this;
+        selection.load(function () {
+            if (!that.alive && that.alive !== undefined) {
+                return;
+            }
+            that.footText = selection.deviceName
+                ? ('Device: ' + viewLib.truncateText(selection.deviceName, 26))
+                : 'Device: Auto';
+        });
     },
 
     goBack() {
@@ -46,7 +52,7 @@ export default {
     },
 
     openDevices() {
-        selection.returnUri = 'pages/library/library';
+        selection.save({ returnUri: 'pages/library/library', pendingOp: '', pendingArgs: null });
         try {
             router.replace({ uri: 'pages/devices/devices' });
         } catch (e) {

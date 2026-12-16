@@ -453,6 +453,58 @@ existing Spotify service, watch SDK, signing and build pipeline.
   configure the Spotify Client ID (`Config/local.env`) and install/sign as
   documented in C8.
 
+## Checkpoint 12 — WatchPlayer 1.0.7: Fit 4 hardware fixes
+
+Date: 2026-12-16. Targeted fixes from the physical 1.0.6 observations.
+
+- **Cross-page selection persistence (root cause):** Lite Wearable builds each
+  page into its own webpack module runtime, so `common/selection.js` in-memory
+  fields did not survive `router.replace`. Selection (playlist/album, device
+  id/name, return URI, pending play intent) now persists as a small JSON string
+  in `@system.storage` (`wpSel`) with async `selection.load()` on every page's
+  `onShow` and `selection.save()` on every change. No tokens/secrets stored.
+- **Picker-to-play and standalone device tap:** `devices.js` saves the selected
+  controllable device and:
+  - standalone tap returns to caller; Now Playing visibly shows **Selected:
+    iPhone** (`stateSelected` and `deviceLine`) with **Next: tap Resume** + a
+    Resume button; idle transition revalidates the selected target once by
+    fetching devices and clears it only if no longer controllable;
+  - playback initiated from Liked Songs, playlist tracks, album tracks or
+    player Resume/Play that hits `nodevice` stores `pendingOp`/`pendingArgs`
+    (`play {u}` / `playpl {u,off}` / `play {c,off}` / resume `play {}`) then
+    opens Devices. Selecting a device executes the pending command with
+    `device_id`, clears the pending intent and opens Now Playing on success.
+  - device errors are distinct: empty list → **Open Spotify on a device** +
+    Refresh; Spotify command rejection → **Playback rejected** (list kept for
+    retry); phone timeout → **Disconnected / Open HuaSideload on iPhone**.
+  - paused playback shows **Resume** and keeps the persisted selected device so
+    pausing ~5 s/30 s does not lose control; transitioning to idle revalidates
+    once and keeps Selected + Resume available.
+- **Track rows:** Liked Songs, album tracks and playlist tracks now use **4
+  rows per page, 64px high**, with title and artist on separate lines and the
+  entire row tappable; backend `liked`/`pli`/`albi` request `limit=4`, watch
+  paging offsets by 4 (playlist/album summary lists remain 8). Previous/Next
+  enabled state follows offset/more.
+- **Now Playing inset:** header top margin 14px and header/footer/content width
+  360px (24px sides; 14px bottom clearance) to stay clear of Fit 4 rounded
+  corners; transport buttons remain inside safe edges (Prev 84×76, Play/Resume
+  132×86, Next 84×76).
+- **Bugs/optimizations preserved:** per-app verified identity + grant gate,
+  mutating `cid` dedupe/serialization, adaptive `nx` polling, stale/error
+  mapping and ≤1000-byte frames unchanged. Backend pages remain on demand.
+- **Validation:** `swift test` **179 tests, 0 failures**; `node tests/watch/run.mjs`
+  **21 tests, 0 failures** (new cross-page selection/picker-to-play test and
+  four-row/paging/inset layout test). WatchPlayer 1.0.7 signed artifact
+  `WatchPlayer-1.0.7.bin` (`WatchPlayer.bin`) SHA-256
+  `0a136e2a79a698238c08c4b4f696e6b129fc204c3da55ab289e40c37d42e7be4`,
+  `check-watch-bin.py` RESULT: OK. Unsigned iPhone IPA
+  `build/HuaSideload-1.5.3-spotify-1.0.7-unsigned.ipa`; Release archive
+  succeeded. 1.0.5/1.0.6 artifacts left untouched.
+- **Hardware pending:** start a selected song from the watch without first
+  playing on the phone; resume after 30 seconds paused; comfortably tap adjacent
+  64px rows; verify header/footer clear rounded corners and Selected/Resume
+  confirmation on device.
+
 ## Checkpoint 1 — discovery and baseline
 
 ### Repository

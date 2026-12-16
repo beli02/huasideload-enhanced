@@ -1,4 +1,5 @@
-/* Watch Fit 4 Album tracks page. Fixed 408x480 viewport, 376px content. */
+/* Watch Fit 4 album tracks page. Fixed 408x480 viewport; four 64px tappable
+   rows with title/artist on separate lines; 376px safe content. */
 .page {
   width: 408px;
   height: 480px;
@@ -12,7 +13,7 @@
   height: 34px;
   flex-direction: row;
   align-items: center;
-  margin-top: 4px;
+  margin-top: 12px;
 }
 
 .backbtn {
@@ -80,7 +81,7 @@
 
 .list {
   width: 376px;
-  height: 304px;
+  height: 280px;
   flex-direction: column;
   align-items: center;
   margin-top: 4px;
@@ -88,25 +89,34 @@
 
 .row {
   width: 376px;
-  height: 36px;
-  border-radius: 10px;
+  height: 64px;
+  border-radius: 14px;
   background-color: #171717;
+  flex-direction: column;
   justify-content: center;
   align-items: center;
-  margin-top: 2px;
+  margin-top: 6px;
 }
 
-.rowlabel {
-  width: 356px;
-  height: 28px;
-  font-size: 16px;
+.rowtitle {
+  width: 348px;
+  height: 30px;
+  font-size: 19px;
   color: #ffffff;
+  text-align: left;
+}
+
+.rowartist {
+  width: 348px;
+  height: 20px;
+  font-size: 14px;
+  color: #b3b3b3;
   text-align: left;
 }
 
 .statepanel {
   width: 376px;
-  height: 304px;
+  height: 280px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -145,7 +155,7 @@
   height: 42px;
   flex-direction: row;
   align-items: center;
-  margin-top: 2px;
+  margin-top: 10px;
 }
 
 .navbtn {

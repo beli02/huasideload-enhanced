@@ -49,16 +49,22 @@ export default {
     onShow() {
         this.visible = true;
         this.err = '';
-        if (!this.companionReady) {
-            this.showErrorPanel('Error', 'Could not start companion');
-            return;
-        }
-        try {
-            companion.onShow();
-            this.load(0);
-        } catch (e) {
-            this.showErrorPanel('Error', 'Could not load playlists');
-        }
+        var that = this;
+        selection.load(function () {
+            if (!that.alive || !that.visible) {
+                return;
+            }
+            if (!that.companionReady) {
+                that.showErrorPanel('Error', 'Could not start companion');
+                return;
+            }
+            try {
+                companion.onShow();
+                that.load(0);
+            } catch (e) {
+                that.showErrorPanel('Error', 'Could not load playlists');
+            }
+        });
     },
 
     onHide() {
@@ -171,9 +177,14 @@ export default {
             return;
         }
         var row = this.rows[index];
-        selection.id = String(row.i || '');
-        selection.name = String(row.n || 'Playlist');
-        selection.off = 0;
+        selection.save({
+            id: String(row.i || ''),
+            name: String(row.n || 'Playlist'),
+            off: 0,
+            pendingOp: '',
+            pendingArgs: null,
+            returnUri: ''
+        });
         try {
             router.replace({ uri: 'pages/playlist/playlist' });
         } catch (e) {

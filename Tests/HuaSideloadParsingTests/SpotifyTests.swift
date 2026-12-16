@@ -1421,7 +1421,7 @@ final class SpotifyServiceTests: XCTestCase {
                 }
             }
             if request.url.path.hasSuffix("/playlists/pl1/items") {
-                XCTAssertEqual(queryValues(request.url)["limit"], "8")
+                XCTAssertEqual(queryValues(request.url)["limit"], "4")
                 XCTAssertEqual(queryValues(request.url)["offset"], "0")
                 return makeJSONResponse([
                     "items": [
@@ -1506,7 +1506,7 @@ final class SpotifyServiceTests: XCTestCase {
         let fixture = makeServiceFixture(initialTokens: makeTokens()) { request in
             if request.url.path.hasSuffix("/me/tracks") {
                 let offset = Int(queryValues(request.url)["offset"] ?? "0") ?? 0
-                XCTAssertEqual(queryValues(request.url)["limit"], "8")
+                XCTAssertEqual(queryValues(request.url)["limit"], "4")
                 if offset == 0 {
                     return makeJSONResponse([
                         "items": [
@@ -1537,7 +1537,7 @@ final class SpotifyServiceTests: XCTestCase {
             }
             if request.url.path.hasSuffix("/albums/alb1/tracks") {
                 let offset = Int(queryValues(request.url)["offset"] ?? "0") ?? 0
-                XCTAssertEqual(queryValues(request.url)["limit"], "8")
+                XCTAssertEqual(queryValues(request.url)["limit"], "4")
                 if offset == 0 {
                     return makeJSONResponse([
                         "items": [
@@ -1583,9 +1583,9 @@ final class SpotifyServiceTests: XCTestCase {
         let likedFrame = ProtocolCodec.responseData(svc: "sp", sid: "123456789012", id: 32767, payload: liked)
         XCTAssertLessThanOrEqual(likedFrame!.count, 1000)
 
-        let likedPage2 = await service.handle(request("liked", args: ["off": 8], cid: nil), context: ctx())
+        let likedPage2 = await service.handle(request("liked", args: ["off": 4], cid: nil), context: ctx())
         XCTAssertTrue(likedPage2.isSuccess)
-        XCTAssertEqual(queryValues(transport.requests(matchingPath: "/me/tracks").last!.url)["offset"], "8")
+        XCTAssertEqual(queryValues(transport.requests(matchingPath: "/me/tracks").last!.url)["offset"], "4")
         XCTAssertEqual(likedPage2.data?["mr"] as? Int, 0)
 
         let albums = await service.handle(request("albs", args: ["off": 0], cid: nil), context: ctx())
@@ -1609,9 +1609,9 @@ final class SpotifyServiceTests: XCTestCase {
         let albumFrame = ProtocolCodec.responseData(svc: "sp", sid: "123456789012", id: 32767, payload: albumTracks)
         XCTAssertLessThanOrEqual(albumFrame!.count, 1000)
 
-        let albumPage2 = await service.handle(request("albi", args: ["id": "alb1", "off": 8], cid: nil), context: ctx())
+        let albumPage2 = await service.handle(request("albi", args: ["id": "alb1", "off": 4], cid: nil), context: ctx())
         XCTAssertTrue(albumPage2.isSuccess)
-        XCTAssertEqual(queryValues(transport.requests(matchingPath: "/albums/alb1/tracks").last!.url)["offset"], "8")
+        XCTAssertEqual(queryValues(transport.requests(matchingPath: "/albums/alb1/tracks").last!.url)["offset"], "4")
         XCTAssertEqual(albumPage2.data?["mr"] as? Int, 0)
 
         // Play liked song and album from selected track using device_id; browsing errors stay mapped.
