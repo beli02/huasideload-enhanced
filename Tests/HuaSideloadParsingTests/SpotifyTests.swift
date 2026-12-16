@@ -1501,6 +1501,143 @@ final class SpotifyServiceTests: XCTestCase {
         XCTAssertEqual(badOff.errorCode, .bad)
     }
 
+    func testLibraryLikedSongsSavedAlbumsAndAlbumTracks() async {
+        let longAlbumName = String(repeating: "名", count: 40)
+        let fixture = makeServiceFixture(initialTokens: makeTokens()) { request in
+            if request.url.path.hasSuffix("/me/tracks") {
+                let offset = Int(queryValues(request.url)["offset"] ?? "0") ?? 0
+                XCTAssertEqual(queryValues(request.url)["limit"], "8")
+                if offset == 0 {
+                    return makeJSONResponse([
+                        "items": [
+                            ["track": ["id": "t1", "name": "Liked One", "artists": [["name": "Artist A"]], "is_local": false]],
+                            ["track": ["id": "t2", "name": longAlbumName, "artists": [["name": "Artist B"], ["name": "Artist C"]], "is_local": false]],
+                            ["track": ["id": "local1", "name": "Local Song", "artists": [["name": "Artist L"]], "is_local": true]],
+                            ["track": NSNull()]
+                        ],
+                        "next": "https://api.spotify.com/v1/me/tracks?offset=8&limit=8",
+                        "total": 12
+                    ])
+                }
+                return makeJSONResponse(["items": [], "next": nil, "total": 12])
+            }
+            if request.url.path.hasSuffix("/me/albums") {
+                let offset = Int(queryValues(request.url)["offset"] ?? "0") ?? 0
+                XCTAssertEqual(queryValues(request.url)["limit"], "8")
+                if offset == 0 {
+                    return makeJSONResponse([
+                        "items": [
+                            ["album": ["id": "alb1", "name": "Saved Album", "artists": [["name": "Album Artist"]]]],
+                            ["album": ["id": "alb2", "name": longAlbumName, "artists": [["name": "Artist 2"]]]]
+                        ],
+                        "next": nil,
+                        "total": 2
+                    ])
+                }
+            }
+            if request.url.path.hasSuffix("/albums/alb1/tracks") {
+                let offset = Int(queryValues(request.url)["offset"] ?? "0") ?? 0
+                XCTAssertEqual(queryValues(request.url)["limit"], "8")
+                if offset == 0 {
+                    return makeJSONResponse([
+                        "items": [
+                            ["id": "track1", "name": "Track One", "artists": [["name": "Album Artist"]], "is_local": false],
+                            ["id": "track2", "name": longAlbumName, "artists": [["name": "Album Artist"]], "is_local": false],
+                            ["id": "", "name": "Ghost", "artists": [], "is_local": true]
+                        ],
+                        "next": "https://api.spotify.com/v1/albums/alb1/tracks?offset=8&limit=8",
+                        "total": 11
+                    ])
+                }
+                return makeJSONResponse(["items": [], "next": nil, "total": 11])
+            }
+            if request.url.path.hasSuffix("/albums/missing/tracks") {
+                return errorResponse(status: 404, message: "Not found")
+            }
+            if request.url.path.hasSuffix("/me/player") {
+                return makeJSONResponse(playbackJSON())
+            }
+            if request.url.containsPlayerCommand {
+                return emptyResponse(status: 204)
+            }
+            if request.url.path.hasSuffix("/me/library/contains") {
+                return makeJSONResponse([false])
+            }
+            return emptyResponse(status: 204)
+        }
+        let (service, _, transport, _, _, _, clock) = fixture
+        let ctx = { makeContext(clock: clock.clock, deadlineMillis: 7000) }
+
+        let liked = await service.handle(request("liked", args: ["off": 0], cid: nil), context: ctx())
+        XCTAssertTrue(liked.isSuccess)
+        let likedRows = liked.data?["it"] as? [[String: Any]]
+        XCTAssertEqual(likedRows?.count, 4)
+        XCTAssertEqual(likedRows?[0]["i"] as? String, "t1")
+        XCTAssertEqual(likedRows?[0]["n"] as? String, "Liked One")
+        XCTAssertEqual(likedRows?[0]["a"] as? String, "Artist A")
+        XCTAssertEqual(likedRows?[1]["a"] as? String, "Artist B, Artist C")
+        XCTAssertEqual(likedRows?[2]["i"] as? String, "")
+        XCTAssertEqual(likedRows?[3]["n"] as? String, "Unavailable")
+        XCTAssertEqual(liked.data?["mr"] as? Int, 1)
+        XCTAssertEqual(liked.data?["off"] as? Int, 0)
+        let likedFrame = ProtocolCodec.responseData(svc: "sp", sid: "123456789012", id: 32767, payload: liked)
+        XCTAssertLessThanOrEqual(likedFrame!.count, 1000)
+
+        let likedPage2 = await service.handle(request("liked", args: ["off": 8], cid: nil), context: ctx())
+        XCTAssertTrue(likedPage2.isSuccess)
+        XCTAssertEqual(queryValues(transport.requests(matchingPath: "/me/tracks").last!.url)["offset"], "8")
+        XCTAssertEqual(likedPage2.data?["mr"] as? Int, 0)
+
+        let albums = await service.handle(request("albs", args: ["off": 0], cid: nil), context: ctx())
+        XCTAssertTrue(albums.isSuccess)
+        let albumRows = albums.data?["it"] as? [[String: Any]]
+        XCTAssertEqual(albumRows?.count, 2)
+        XCTAssertEqual(albumRows?[0]["i"] as? String, "alb1")
+        XCTAssertEqual(albumRows?[0]["n"] as? String, "Saved Album")
+        XCTAssertEqual(albumRows?[0]["a"] as? String, "Album Artist")
+        XCTAssertEqual(albums.data?["mr"] as? Int, 0)
+
+        let albumTracks = await service.handle(request("albi", args: ["id": "alb1", "off": 0], cid: nil), context: ctx())
+        XCTAssertTrue(albumTracks.isSuccess)
+        let trackRows = albumTracks.data?["it"] as? [[String: Any]]
+        XCTAssertEqual(trackRows?.count, 3)
+        XCTAssertEqual(trackRows?[0]["i"] as? String, "track1")
+        XCTAssertEqual(trackRows?[0]["n"] as? String, "Track One")
+        XCTAssertEqual(trackRows?[0]["a"] as? String, "Album Artist")
+        XCTAssertEqual(trackRows?[2]["i"] as? String, "")
+        XCTAssertEqual(albumTracks.data?["mr"] as? Int, 1)
+        let albumFrame = ProtocolCodec.responseData(svc: "sp", sid: "123456789012", id: 32767, payload: albumTracks)
+        XCTAssertLessThanOrEqual(albumFrame!.count, 1000)
+
+        let albumPage2 = await service.handle(request("albi", args: ["id": "alb1", "off": 8], cid: nil), context: ctx())
+        XCTAssertTrue(albumPage2.isSuccess)
+        XCTAssertEqual(queryValues(transport.requests(matchingPath: "/albums/alb1/tracks").last!.url)["offset"], "8")
+        XCTAssertEqual(albumPage2.data?["mr"] as? Int, 0)
+
+        // Play liked song and album from selected track using device_id; browsing errors stay mapped.
+        let likedPlay = await service.handle(request("play", args: ["u": "spotify:track:t1", "d": "dev123"], cid: "libcmd01"), context: ctx())
+        XCTAssertTrue(likedPlay.isSuccess)
+        XCTAssertEqual(queryValues(transport.requests(matchingPath: "/me/player/play").last!.url)["device_id"], "dev123")
+        let likedBody = (try? JSONSerialization.jsonObject(with: transport.requests(matchingPath: "/me/player/play").last!.body ?? Data())) as? [String: Any]
+        XCTAssertEqual((likedBody?["uris"] as? [String])?.first, "spotify:track:t1")
+
+        let albumPlay = await service.handle(request("play", args: ["c": "spotify:album:alb1", "off": 2, "d": "dev123"], cid: "libcmd02"), context: ctx())
+        XCTAssertTrue(albumPlay.isSuccess)
+        let albumBody = (try? JSONSerialization.jsonObject(with: transport.requests(matchingPath: "/me/player/play").last!.body ?? Data())) as? [String: Any]
+        XCTAssertEqual(albumBody?["context_uri"] as? String, "spotify:album:alb1")
+        XCTAssertEqual((albumBody?["offset"] as? [String: Any])?["position"] as? Int, 2)
+
+        let missing = await service.handle(request("albi", args: ["id": "missing", "off": 0], cid: nil), context: ctx())
+        XCTAssertEqual(missing.errorCode, .api)
+        let badId = await service.handle(request("albi", args: ["id": "bad/id"], cid: nil), context: ctx())
+        XCTAssertEqual(badId.errorCode, .bad)
+        let badOff = await service.handle(request("liked", args: ["off": -1], cid: nil), context: ctx())
+        XCTAssertEqual(badOff.errorCode, .bad)
+        XCTAssertEqual(service.counters.likedRequests, 2)
+        XCTAssertEqual(service.counters.albumRequests, 1)
+        XCTAssertEqual(service.counters.albumTrackRequests, 3)
+    }
+
     func testAuthOpSessionResetCountersAndSignOut() async {
         var fetches = 0
         var likedCalls = 0

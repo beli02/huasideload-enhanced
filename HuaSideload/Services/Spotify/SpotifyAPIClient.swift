@@ -151,6 +151,42 @@ final class SpotifyAPIClient {
         return devices
     }
 
+    func fetchLikedTracks(token: String, offset: Int, limit: Int, budget: SpotifyBudget) async throws -> (items: [[String: Any]], more: Bool) {
+        let response = try await sendAPI(token: token, method: "GET", path: "me/tracks",
+                                         query: [URLQueryItem(name: "limit", value: String(limit)),
+                                                 URLQueryItem(name: "offset", value: String(offset))],
+                                         jsonBody: nil, budget: budget)
+        guard let json = (try? JSONSerialization.jsonObject(with: response.body)) as? [String: Any],
+              let items = json["items"] as? [[String: Any]] else {
+            throw SpotifyAPIError.api(status: response.status, reason: "liked")
+        }
+        return (items, pageHasMore(json: json, offset: offset, returned: items.count))
+    }
+
+    func fetchSavedAlbums(token: String, offset: Int, limit: Int, budget: SpotifyBudget) async throws -> (items: [[String: Any]], more: Bool) {
+        let response = try await sendAPI(token: token, method: "GET", path: "me/albums",
+                                         query: [URLQueryItem(name: "limit", value: String(limit)),
+                                                 URLQueryItem(name: "offset", value: String(offset))],
+                                         jsonBody: nil, budget: budget)
+        guard let json = (try? JSONSerialization.jsonObject(with: response.body)) as? [String: Any],
+              let items = json["items"] as? [[String: Any]] else {
+            throw SpotifyAPIError.api(status: response.status, reason: "albums")
+        }
+        return (items, pageHasMore(json: json, offset: offset, returned: items.count))
+    }
+
+    func fetchAlbumTracks(token: String, albumID: String, offset: Int, limit: Int, budget: SpotifyBudget) async throws -> (items: [[String: Any]], more: Bool) {
+        let response = try await sendAPI(token: token, method: "GET", path: "albums/\(albumID)/tracks",
+                                         query: [URLQueryItem(name: "limit", value: String(limit)),
+                                                 URLQueryItem(name: "offset", value: String(offset))],
+                                         jsonBody: nil, budget: budget)
+        guard let json = (try? JSONSerialization.jsonObject(with: response.body)) as? [String: Any],
+              let items = json["items"] as? [[String: Any]] else {
+            throw SpotifyAPIError.api(status: response.status, reason: "album_tracks")
+        }
+        return (items, pageHasMore(json: json, offset: offset, returned: items.count))
+    }
+
     func fetchPlaylists(token: String, offset: Int, limit: Int, budget: SpotifyBudget) async throws -> (items: [[String: Any]], more: Bool) {
         let response = try await sendAPI(token: token, method: "GET", path: "me/playlists",
                                          query: [URLQueryItem(name: "limit", value: String(limit)),
@@ -179,7 +215,10 @@ final class SpotifyAPIClient {
     }
 
     private func pageHasMore(json: [String: Any], offset: Int, returned: Int) -> Bool {
-        if let next = json["next"] as? String, !next.isEmpty { return true }
+        if let rawNext = json["next"] {
+            if let next = rawNext as? String { return !next.isEmpty }
+            return false
+        }
         if let total = intValue(json["total"]), total > offset + returned { return true }
         return false
     }

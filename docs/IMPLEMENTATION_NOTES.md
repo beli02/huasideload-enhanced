@@ -383,6 +383,76 @@ Date: 2026-12-16. Kept as a separate artifact/milestone before Library.
   start, Open Spotify on a device + Refresh state, distinct Bluetooth
   disconnected state. 1.0.5 artifacts kept intact when 1.0.6 is built.
 
+## Checkpoint 11 — WatchPlayer 1.0.6: Library (liked songs, saved albums, playlists)
+
+Date: 2026-12-16. Built on the 1.0.5 portrait/device foundation; keeps the
+existing Spotify service, watch SDK, signing and build pipeline.
+
+### Changes
+
+- **One Library button on Now Playing** replaces the separate Playlists button
+  in the 376px bottom row (Like / Library / Devices). `pages/library` is a
+  portrait 408×480 hub with **Liked Songs**, **Saved Albums**, **Playlists** and
+  **Devices**; all pages fetch on demand (no prefetch/poll) and keep browsing
+  available while idle. Playlists back returns to Library.
+- **Liked Songs (`sp/liked` -> `GET /me/tracks?limit=8&offset=N`):** bounded
+  8-row page, same `it/mr/off` shape, UTF-8 byte-safe truncation, Prev/Next
+  paging; tap a song sends `play {u:"spotify:track:<id>", d?:device_id}` and
+  returns to Now Playing on success; local/unavailable/id-less rows are
+  placeholders and tapping them shows “Unavailable track” without a request.
+- **Saved Albums (`sp/albs` -> `GET /me/albums?limit=8&offset=N`):** 8-row
+  paged list (album + artist); tap stores selection and opens `pages/album`.
+- **Album tracks (`sp/albi` -> `GET /albums/{id}/tracks?limit=8&offset=N`):**
+  portrait album page with Play album button and 8 track rows; Play album sends
+  `play {c:"spotify:album:<id>", off:0, d?}`; tapping track N sends context
+  URI + `off=(pageOffset+N)` so playback starts at the beginning or selected
+  track through the existing validated `play` op. Browsing/errors keep the
+  list visible; no device is still distinct from Bluetooth offline.
+- **Library backend:** `SpotifyAPIClient.fetchLikedTracks/fetchSavedAlbums/
+  fetchAlbumTracks`; `SpotifyService` read ops `liked`/`albs`/`albi` use the
+  existing authorized-request (401 refresh-once/retry-once within deadline),
+  shared deadline, error mapping and page encoder (≤880 data bytes -> ≤1000
+  byte frame). New bounded counters `likedRequests`, `albumRequests`,
+  `albumTrackRequests`. No new scopes: reuses `user-library-read` and the
+  existing playlist/playback/device selection; per-app permission gate, `cid`
+  command dedupe/serialization, adaptive polling and 1,000-byte limit unchanged.
+- **Navigation paths:** Player -> Library -> Liked/Albums/Playlists/Devices;
+  Liked/Albums/Playlists back -> Library; Album -> Albums; Playlist -> Playlists;
+  Devices returns to its caller (`returnUri`) and selection applies to all
+  playback commands.
+- **Logo:** new PNG used for 114×114/41×41 app icons, splash and Now Playing
+  artwork.
+
+### Validation / 1.0.6 artifacts
+
+- `swift test`: **179 tests, 0 failures** (new Library pages/placeholders/
+  paging/frame-size/device_id album/liked tests).
+- `node tests/watch/run.mjs`: **19 tests, 0 failures** (new 1.0.6 Library
+  simulated flow; layout test now covers all 9 page stylesheets at 408×480 with
+  376px safe edges; repo-copy tests also 19 passed).
+- Signed 1.0.6 watch artifact: `WatchPlayer-1.0.6.bin` (root; local
+  `WatchPlayer.bin`), SHA-256
+  `678806bcacdbde541f63772deeef5be906014dfcb64ff36ab61c0964f19c9869`,
+  `check-watch-bin.py` → `RESULT: OK`, version `1.0.6` / `1000006`.
+- Unsigned 1.0.6 iPhone validation IPA:
+  `huawei-watch-sideload-ios/build/HuaSideload-1.5.3-spotify-1.0.6-unsigned.ipa`,
+  SHA-256 `2b56dc5497591311ad31d2e147bdd2a59afc244d14f49a38193aa698748df49f`,
+  Release archive succeeded.
+- **1.0.5 artifacts preserved unchanged:**
+  `WatchPlayer-1.0.5.bin` SHA-256
+  `345df383b40cfd404aa3030367c9498a1802677b5e6e7753328fa55905b2a33f`
+  and `build/HuaSideload-1.5.3-spotify-1.0.5-unsigned.ipa` SHA-256
+  `ad69ce32ea51cbb46769ae022765981579be20664d325bdd71c5921e76610426`.
+- **Remaining hardware/account checks (stop point):** physical install of
+  1.0.5/1.0.6; Fit 4 visual verification of 408×480 portrait layout/safe
+  edges/logo/long titles; paused **Resume**; idle “Open Spotify on a device” +
+  Refresh; device picker + device_id Resume/playlist/album/liked playback;
+  Library Liked Songs/Saved Albums/album tracks on real account; existing
+  pending Spotify OAuth/redirect/Premium/active-device physical checks and the
+  grant-off denied → grant-on locked-iPhone read permission check. User must
+  configure the Spotify Client ID (`Config/local.env`) and install/sign as
+  documented in C8.
+
 ## Checkpoint 1 — discovery and baseline
 
 ### Repository

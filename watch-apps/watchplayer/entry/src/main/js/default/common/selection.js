@@ -4,6 +4,8 @@ export default {
     id: '',
     name: '',
     off: 0,
+    albumId: '',
+    albumName: '',
     deviceId: '',
     deviceName: '',
     returnUri: ''

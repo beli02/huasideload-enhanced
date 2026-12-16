@@ -298,3 +298,17 @@ Short, dated architectural/product decisions. The full reasoning lives in
   device” + Refresh when no device is available; Bluetooth/phone offline stays
   “Disconnected / Open HuaSideload on iPhone”. Browsing stays available while
   idle. Paused tracks show **Resume**.
+
+## 2026-12-16 — WatchPlayer 1.0.6 Library decisions
+
+- **D-031 — One Library hub on Now Playing; library pages fetch on demand.**
+  Liked Songs (`GET /me/tracks`), Saved Albums (`GET /me/albums`), existing
+  Playlists and Devices are reachable from a single Library button. New read
+  ops `liked`/`albs`/`albi` reuse `user-library-read`, the existing paged
+  `it/mr/off` encoder (≤1000-byte frames), authorized-request deadline/refresh
+  semantics and per-app permission gate. Tap liked song -> `play` track URI
+  with optional selected `device_id`; Saved Albums -> album tracks page; Play
+  album / tap track -> `play` with `spotify:album:<id>` context + optional
+  `off` position + optional `device_id`. Command dedupe/serialization,
+  adaptive polling and browsing-while-idle remain unchanged; 1.0.5 artifacts
+  are kept separately from 1.0.6.

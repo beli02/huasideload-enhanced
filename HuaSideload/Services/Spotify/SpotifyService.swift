@@ -11,12 +11,15 @@ struct SpotifyUsageCounters: Equatable {
     var playlistRequests = 0
     var deviceRequests = 0
     var libraryRequests = 0
+    var likedRequests = 0
+    var albumRequests = 0
+    var albumTrackRequests = 0
     var lastPollReason = ""
 
     var totalStateFetches: Int { enter + poll + state }
 
     var summary: String {
-        "Fetches \(totalStateFetches) (enter \(enter), poll \(poll), state \(state)) · Commands \(command) · Stale \(staleFallback) · Lists \(playlistRequests) · Devices \(deviceRequests) · Errors \(error)"
+        "Fetches \(totalStateFetches) (enter \(enter), poll \(poll), state \(state)) · Commands \(command) · Stale \(staleFallback) · Lists \(playlistRequests) · Library \(likedRequests + albumRequests + albumTrackRequests) · Devices \(deviceRequests) · Errors \(error)"
     }
 }
 
@@ -147,6 +150,12 @@ final class SpotifyService: CompanionService, ObservableObject {
             return await handlePlaylists(args: request.args, context: context, budget: budget)
         case "pli":
             return await handlePlaylistItems(args: request.args, context: context, budget: budget)
+        case "liked":
+            return await handleLikedTracks(args: request.args, budget: budget)
+        case "albs":
+            return await handleSavedAlbums(args: request.args, budget: budget)
+        case "albi":
+            return await handleAlbumTracks(args: request.args, budget: budget)
         case "play", "pause", "next", "prev", "seek", "vol", "shuffle", "repeat", "like", "playpl":
             return await handleMutating(op: request.op, args: request.args, context: context, budget: budget)
         default:
@@ -411,6 +420,103 @@ final class SpotifyService: CompanionService, ObservableObject {
             if Task.isCancelled { return .failure(code: .canceled) }
             return failurePayload(.network, op: "pli")
         }
+    }
+
+    // MARK: - Library (liked songs, saved albums, album tracks)
+
+    private func handleLikedTracks(args: [String: Any], budget: SpotifyBudget) async -> ServicePayload {
+        guard let offset = offsetArg(args["off"], defaultValue: 0) else {
+            return failurePayload(.badArguments, op: "liked")
+        }
+        counters.likedRequests += 1
+        do {
+            let page = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                try await api.fetchLikedTracks(token: token, offset: offset, limit: self.pageLimit, budget: requestBudget)
+            }
+            let entries: [SpotifyPlaylistItem] = page.items.prefix(self.pageLimit).map { wrapper in
+                let track = (wrapper["track"] as? [String: Any]) ?? (wrapper["item"] as? [String: Any])
+                guard let track else {
+                    return SpotifyPlaylistItem(id: "", name: "Unavailable", artist: "")
+                }
+                let isLocal = SpotifyPlaybackMapper.boolValue(track["is_local"])
+                var id = SpotifyPlaybackMapper.stringValue(track["id"])
+                if isLocal || !SpotifyConfig.isValidPlaylistID(id) { id = "" }
+                let name = SpotifyPlaybackMapper.nonEmptyString(track["name"]) ?? "Unavailable"
+                let artist = artistsLine(track)
+                return SpotifyPlaylistItem(id: id, name: name, artist: artist)
+            }
+            return .ok(SpotifyPageEncoder.playlistItemsData(entries, offset: offset, more: page.more))
+        } catch let error as SpotifyAPIError {
+            return failurePayload(error, op: "liked")
+        } catch {
+            if Task.isCancelled { return .failure(code: .canceled) }
+            return failurePayload(.network, op: "liked")
+        }
+    }
+
+    private func handleSavedAlbums(args: [String: Any], budget: SpotifyBudget) async -> ServicePayload {
+        guard let offset = offsetArg(args["off"], defaultValue: 0) else {
+            return failurePayload(.badArguments, op: "albs")
+        }
+        counters.albumRequests += 1
+        do {
+            let page = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                try await api.fetchSavedAlbums(token: token, offset: offset, limit: self.pageLimit, budget: requestBudget)
+            }
+            let entries: [SpotifyPlaylistItem] = page.items.prefix(self.pageLimit).map { wrapper in
+                let album = (wrapper["album"] as? [String: Any]) ?? (wrapper["item"] as? [String: Any])
+                guard let album else {
+                    return SpotifyPlaylistItem(id: "", name: "Unavailable", artist: "")
+                }
+                var id = SpotifyPlaybackMapper.stringValue(album["id"])
+                if !SpotifyConfig.isValidPlaylistID(id) { id = "" }
+                let name = SpotifyPlaybackMapper.nonEmptyString(album["name"]) ?? "Unavailable"
+                return SpotifyPlaylistItem(id: id, name: name, artist: artistsLine(album))
+            }
+            return .ok(SpotifyPageEncoder.playlistItemsData(entries, offset: offset, more: page.more))
+        } catch let error as SpotifyAPIError {
+            return failurePayload(error, op: "albs")
+        } catch {
+            if Task.isCancelled { return .failure(code: .canceled) }
+            return failurePayload(.network, op: "albs")
+        }
+    }
+
+    private func handleAlbumTracks(args: [String: Any], budget: SpotifyBudget) async -> ServicePayload {
+        guard let albumID = args["id"] as? String, SpotifyConfig.isValidPlaylistID(albumID),
+              let offset = offsetArg(args["off"], defaultValue: 0) else {
+            return failurePayload(.badArguments, op: "albi")
+        }
+        counters.albumTrackRequests += 1
+        do {
+            let page = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                try await api.fetchAlbumTracks(token: token, albumID: albumID, offset: offset,
+                                               limit: self.pageLimit, budget: requestBudget)
+            }
+            let entries: [SpotifyPlaylistItem] = page.items.prefix(self.pageLimit).map { track in
+                let isLocal = SpotifyPlaybackMapper.boolValue(track["is_local"])
+                var id = SpotifyPlaybackMapper.stringValue(track["id"])
+                if isLocal || !SpotifyConfig.isValidPlaylistID(id) { id = "" }
+                let name = SpotifyPlaybackMapper.nonEmptyString(track["name"]) ?? "Unavailable"
+                return SpotifyPlaylistItem(id: id, name: name, artist: artistsLine(track))
+            }
+            return .ok(SpotifyPageEncoder.playlistItemsData(entries, offset: offset, more: page.more))
+        } catch let error as SpotifyAPIError {
+            return failurePayload(error, op: "albi")
+        } catch {
+            if Task.isCancelled { return .failure(code: .canceled) }
+            return failurePayload(.network, op: "albi")
+        }
+    }
+
+    private func artistsLine(_ object: [String: Any]) -> String {
+        if let artists = object["artists"] as? [[String: Any]], !artists.isEmpty {
+            return artists.compactMap { SpotifyPlaybackMapper.nonEmptyString($0["name"]) }.joined(separator: ", ")
+        }
+        if let show = object["show"] as? [String: Any] {
+            return SpotifyPlaybackMapper.nonEmptyString(show["name"]) ?? "Podcast"
+        }
+        return ""
     }
 
     // MARK: - Mutating commands

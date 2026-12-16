@@ -70,8 +70,8 @@
       <text class="bottomlabel" style="color: {{likeColor}};">{{likeLabel}}</text>
     </div>
     <div class="gap8"></div>
-    <div class="listsbtn" onclick="openPlaylists">
-      <text class="bottomlabel">Playlists</text>
+    <div class="listsbtn" onclick="openLibrary">
+      <text class="bottomlabel">Library</text>
     </div>
     <div class="gap8"></div>
     <div class="devicebtn" onclick="openDevices">

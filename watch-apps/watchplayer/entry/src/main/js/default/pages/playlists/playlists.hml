@@ -1,7 +1,7 @@
 <div class="page">
   <div class="topbar">
     <div class="backbtn" onclick="goBack">
-      <text class="smallbtn">Player</text>
+      <text class="smallbtn">Library</text>
     </div>
     <div class="gap10"></div>
     <text class="title">Playlists</text>

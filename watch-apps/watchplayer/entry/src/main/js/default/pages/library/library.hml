@@ -1,0 +1,20 @@
+<div class="page">
+  <div class="topbar">
+    <div class="backbtn" onclick="goBack">
+      <text class="smallbtn">Player</text>
+    </div>
+    <div class="gap8"></div>
+    <text class="title">Library</text>
+  </div>
+
+  <text class="subtitle">Browse on demand</text>
+
+  <div class="list">
+    <div class="row" onclick="openLiked"><text class="rowlabel">Liked Songs</text></div>
+    <div class="row" onclick="openAlbums"><text class="rowlabel">Saved Albums</text></div>
+    <div class="row" onclick="openPlaylists"><text class="rowlabel">Playlists</text></div>
+    <div class="row" onclick="openDevices"><text class="rowlabel">Devices</text></div>
+  </div>
+
+  <text class="foot">{{footText}}</text>
+</div>

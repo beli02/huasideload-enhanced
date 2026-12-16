@@ -292,7 +292,7 @@ export default {
             if (view.mode === 'nodevice') {
                 if (selection.deviceId) {
                     this.stateTitle = 'No active playback';
-                    this.stateHint = 'Press Resume or open Playlists';
+                    this.stateHint = 'Press Resume or open Library';
                 }
                 if (op === 'enter' || op === 'state') {
                     this.checkIdleDevices();
@@ -319,7 +319,7 @@ export default {
         if (view.mode === 'nodevice' && (op === 'enter' || op === 'state')) {
             if (selection.deviceId) {
                 this.stateTitle = 'No active playback';
-                this.stateHint = 'Press Resume or open Playlists';
+                this.stateHint = 'Press Resume or open Library';
             }
             this.checkIdleDevices();
         }
@@ -342,10 +342,10 @@ export default {
                 if (list.length > 0) {
                     if (selection.deviceId) {
                         that.stateTitle = 'No active playback';
-                        that.stateHint = 'Press Resume or open Playlists';
+                        that.stateHint = 'Press Resume or open Library';
                     } else {
                         that.stateTitle = 'No active playback';
-                        that.stateHint = 'Choose a device in Devices, then press Resume';
+                        that.stateHint = 'Choose a device in Library > Devices, then Resume';
                     }
                 } else {
                     that.stateTitle = 'Open Spotify on a device';
@@ -550,13 +550,13 @@ export default {
         this.sendCommand('play', { d: selection.deviceId });
     },
 
-    openPlaylists() {
+    openLibrary() {
         if (!this.companionReady) {
             return;
         }
         this.stopProgressTimer();
         try {
-            router.replace({ uri: 'pages/playlists/playlists' });
+            router.replace({ uri: 'pages/library/library' });
         } catch (e) {
             this.setError('nav', e);
         }

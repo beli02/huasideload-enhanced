@@ -211,9 +211,9 @@ export default {
 
     goBack() {
         try {
-            router.replace({ uri: 'pages/player/player' });
+            router.replace({ uri: 'pages/library/library' });
         } catch (e) {
-            this.showErrorPanel('Error', 'Could not open player');
+            this.showErrorPanel('Error', 'Could not open Library');
         }
     }
 };

@@ -663,10 +663,12 @@ test('Spotify view maps snapshots, disallows, states and local progress interpol
         assert.equal(ready.elapsedText, '0:42');
         assert.equal(ready.durationText, '3:33');
 
-        const paused = view.snapshotView(Object.assign({}, snapshot, { p: 0, x: 2 }), 1_000_000);
-        assert.equal(paused.playLabel, 'Play');
-        assert.equal(paused.playDisabled, true);
+        const paused = view.snapshotView(Object.assign({}, snapshot, { p: 0, x: 0 }), 1_000_000);
+        assert.equal(paused.playLabel, 'Resume');
+        assert.equal(paused.playDisabled, false);
         assert.equal(paused.statusText, 'Paused');
+        const pausedDisallowed = view.snapshotView(Object.assign({}, snapshot, { p: 0, x: 2 }), 1_000_000);
+        assert.equal(pausedDisallowed.playDisabled, true);
         assertEqualsNumber(view.interpolate(paused, 1_100_000).elapsedMs, 42_000);
         // Local interpolation advances while playing and clamps at duration.
         assertEqualsNumber(view.interpolate(ready, 1_005_000).elapsedMs, 47_000);
@@ -679,7 +681,7 @@ test('Spotify view maps snapshots, disallows, states and local progress interpol
 
         const noDevice = view.snapshotView({ p: 0, ti: '', ar: '', du: 0, po: 0, vo: -1, dv: '', xp: 0, av: 0, no: 1, ad: 0, lk: -1, x: 0, st: 0, nx: 0 }, 1_000);
         assert.equal(noDevice.mode, 'nodevice');
-        assert.equal(noDevice.stateTitle, 'No active device');
+        assert.equal(noDevice.stateTitle, 'Open Spotify on a device');
         const ad = view.snapshotView({ p: 1, av: 1, no: 1, ad: 1, nx: 0 }, 1_000);
         assert.equal(ad.mode, 'ad');
         assert.equal(ad.stateTitle, 'Advertisement');
@@ -695,7 +697,10 @@ test('Spotify view maps snapshots, disallows, states and local progress interpol
         assert.equal(view.errorView('premium').stateTitle, 'Premium needed');
         assert.equal(view.errorView('quota').stateTitle, 'Spotify limit');
         assert.equal(view.errorView('rate').mode, 'error');
+        assert.equal(view.errorView('nodevice').mode, 'nodevice');
+        assert.equal(view.errorView('nodevice').stateTitle, 'Open Spotify on a device');
         assert.equal(view.errorView('timeout').mode, 'offline');
+        assert.notEqual(view.errorView('timeout').stateTitle, view.errorView('nodevice').stateTitle);
         assert.equal(view.errorView('send').mode, 'offline');
         assert.equal(view.errorView('net').mode, 'offline');
         assert.equal(view.errorView('api').stateTitle, 'Spotify error');
@@ -863,6 +868,200 @@ test('Spotify playlist browsing and playpl flow handle editorial 404 separately'
         assert.ok(playFrame.cid);
         assert.deepEqual(playFrame.a, { u: 'spotify:playlist:pl1', off: 3 });
         assert.equal(viewLib.snapshotView(played.d, 1000).mode, 'ready');
+    } finally {
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(viewDir, { recursive: true, force: true });
+    }
+});
+
+test('Lite viewport: all portrait pages use 408x480 with safe 376px content edges', async () => {
+    const pagesDir = path.join(root, 'entry/src/main/js/default/pages');
+    const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+        const p = path.join(dir, entry.name);
+        return entry.isDirectory() ? walk(p) : [p];
+    });
+    const files = walk(pagesDir).filter(f => f.endsWith('.css'));
+    assert.ok(files.length >= 5, 'expected Now Playing, devices and playlist screens');
+    for (const file of files) {
+        const css = fs.readFileSync(file, 'utf8');
+        assert.ok(!css.includes('%'), path.basename(file) + ' must not use percentage layout');
+        const blocks = css.matchAll(/([^{}]+)\{([^{}]*)\}/g);
+        let hasViewport = false;
+        for (const match of blocks) {
+            const selector = match[1].trim().split(/\s+/).pop();
+            const body = match[2];
+            const widths = [...body.matchAll(/width:\s*(\d+)px/g)].map(m => Number(m[1]));
+            const heights = [...body.matchAll(/height:\s*(\d+)px/g)].map(m => Number(m[1]));
+            if (selector === '.page' || selector === '.container') {
+                hasViewport = true;
+                assert.deepEqual(widths, [408], path.basename(file) + ' viewport width');
+                assert.deepEqual(heights, [480], path.basename(file) + ' viewport height');
+            } else {
+                for (const w of widths) {
+                    assert.ok(w <= 376, path.basename(file) + ' width ' + w + ' exceeds 376px safe content');
+                }
+                for (const h of heights) {
+                    assert.ok(h <= 480, path.basename(file) + ' height ' + h + ' exceeds viewport');
+                }
+            }
+        }
+        assert.ok(hasViewport, path.basename(file) + ' must declare a 408x480 .page/.container');
+    }
+});
+
+test('Spotify 1.0.5 flow: no-active state, device list filtering, selected device_id commands', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    const { view: viewLib, dir: viewDir } = await loadSpotifyView();
+    try {
+        state.onSend = () => ({ respondWith: { ok: 1, d: {} } });
+        await startCompanion(companion);
+        companion.openSession();
+        const idle = { p: 0, ti: '', ar: '', du: 0, po: 0, vo: -1, dv: '', xp: 0, av: 0, no: 1, ad: 0, lk: -1, x: 0, st: 0, nx: 0 };
+        const playing = {
+            p: 1, ti: 'Song', ar: 'Artist', du: 200_000, po: 5000, vo: 50,
+            dv: 'iPhone', xp: 1, av: 1, no: 0, ad: 0, lk: 0, x: 0, st: 0, nx: 10_000
+        };
+        state.onSend = msg => {
+            if (msg.op === 'enter') {
+                return { respondWith: { ok: 1, d: idle } };
+            }
+            if (msg.op === 'devices') {
+                return { respondWith: { ok: 1, d: { ds: [
+                    { i: 'restricted1', n: 'Restricted speaker', t: 'Speaker', a: 0, r: 1 },
+                    { i: 'dev1', n: 'iPhone', t: 'Smartphone', a: 1, r: 0 }
+                ], mr: 0 } } };
+            }
+            if (msg.op === 'play') {
+                return { respondWith: { ok: 1, d: playing } };
+            }
+            return { respondWith: { ok: 1, d: {} } };
+        };
+
+        const enter = await new Promise(resolve => companion.request('sp', 'enter', {}, resolve, { budget: 6000 }));
+        const idleView = viewLib.snapshotView(enter.d, 1000);
+        assert.equal(idleView.mode, 'nodevice');
+        assert.equal(idleView.stateTitle, 'Open Spotify on a device');
+        assert.equal(viewLib.errorView('timeout').mode, 'offline');
+
+        const devices = await new Promise(resolve => companion.request('sp', 'devices', {}, resolve, { budget: 6000 }));
+        const controllable = viewLib.controllableDevices(devices.d);
+        assert.equal(controllable.length, 1);
+        assert.equal(controllable[0].i, 'dev1');
+
+        // Resume on the explicitly selected device_id.
+        const resumed = await new Promise(resolve => companion.command('sp', 'play', { d: 'dev1' }, resolve, { budget: 8000 }));
+        assert.equal(resumed.ok, 1);
+        const playFrame = frameOf(state.sent, state.sent.length - 1);
+        assert.equal(playFrame.op, 'play');
+        assert.deepEqual(playFrame.a, { d: 'dev1' });
+        assert.equal(playFrame.dl, 7000);
+        assert.ok(playFrame.cid);
+        assert.equal(viewLib.snapshotView(resumed.d, 1000).playLabel, 'Pause');
+
+        // Start a playlist on the selected device_id.
+        state.onSend = msg => {
+            if (msg.op === 'playpl') {
+                return { respondWith: { ok: 1, d: playing } };
+            }
+            return { respondWith: { ok: 1, d: {} } };
+        };
+        const started = await new Promise(resolve => companion.command('sp', 'playpl', { u: 'spotify:playlist:pl1', off: 2, d: 'dev1' }, resolve, { budget: 8000 }));
+        assert.equal(started.ok, 1);
+        const playlistFrame = frameOf(state.sent, state.sent.length - 1);
+        assert.deepEqual(playlistFrame.a, { u: 'spotify:playlist:pl1', off: 2, d: 'dev1' });
+    } finally {
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(viewDir, { recursive: true, force: true });
+    }
+});
+
+test('Spotify 1.0.6 Library flow: liked songs, saved albums, album tracks and device_id playback', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    const { view: viewLib, dir: viewDir } = await loadSpotifyView();
+    try {
+        state.onSend = () => ({ respondWith: { ok: 1, d: {} } });
+        await startCompanion(companion);
+        companion.openSession();
+        const snapshot = {
+            p: 1, ti: 'Track', ar: 'Artist', du: 180_000, po: 0, vo: 50,
+            dv: 'iPhone', xp: 1, av: 1, no: 0, ad: 0, lk: 1, x: 0, st: 0, nx: 10_000
+        };
+        state.onSend = msg => {
+            if (msg.op === 'liked') {
+                return { respondWith: { ok: 1, d: {
+                    it: [
+                        { i: 't1', n: 'Liked One', a: 'Artist A' },
+                        { i: 't2', n: 'Liked Two', a: 'Artist B' }
+                    ],
+                    mr: 1, off: msg.a.off || 0
+                } } };
+            }
+            if (msg.op === 'albs') {
+                return { respondWith: { ok: 1, d: {
+                    it: [{ i: 'alb1', n: 'Saved Album', a: 'Album Artist' }],
+                    mr: 0, off: msg.a.off || 0
+                } } };
+            }
+            if (msg.op === 'albi') {
+                return { respondWith: { ok: 1, d: {
+                    it: [
+                        { i: 'track1', n: 'Track One', a: 'Album Artist' },
+                        { i: 'track2', n: 'Track Two', a: 'Album Artist' }
+                    ],
+                    mr: 1, off: msg.a.off || 0
+                } } };
+            }
+            if (msg.op === 'play') {
+                return { respondWith: { ok: 1, d: snapshot } };
+            }
+            return { respondWith: { ok: 1, d: {} } };
+        };
+
+        const liked = await new Promise(resolve => companion.request('sp', 'liked', { off: 0 }, resolve, { budget: 6000 }));
+        assert.equal(liked.ok, 1);
+        const likedFrame = frameOf(state.sent, state.sent.length - 1);
+        assert.equal(likedFrame.op, 'liked');
+        assert.equal(likedFrame.dl, 5000);
+        assert.deepEqual(likedFrame.a, { off: 0 });
+        assert.equal(viewLib.pageItems(liked.d).length, 2);
+        assert.equal(viewLib.pageHasMore(liked.d), true);
+        assert.equal(viewLib.trackLabel(viewLib.pageItems(liked.d)[0].n, viewLib.pageItems(liked.d)[0].a), 'Liked One - Artist A');
+
+        // Tap a liked song: play with track URI + selected device_id.
+        const playedLiked = await new Promise(resolve => companion.command('sp', 'play', { u: 'spotify:track:t1', d: 'dev1' }, resolve, { budget: 8000 }));
+        assert.equal(playedLiked.ok, 1);
+        const likedPlayFrame = frameOf(state.sent, state.sent.length - 1);
+        assert.equal(likedPlayFrame.op, 'play');
+        assert.equal(likedPlayFrame.dl, 7000);
+        assert.ok(likedPlayFrame.cid);
+        assert.deepEqual(likedPlayFrame.a, { u: 'spotify:track:t1', d: 'dev1' });
+
+        const albums = await new Promise(resolve => companion.request('sp', 'albs', { off: 0 }, resolve, { budget: 6000 }));
+        assert.equal(albums.ok, 1);
+        const albumRows = viewLib.pageItems(albums.d);
+        assert.equal(albumRows.length, 1);
+        assert.equal(albumRows[0].i, 'alb1');
+        assert.equal(viewLib.pageHasMore(albums.d), false);
+
+        const albumTracks = await new Promise(resolve => companion.request('sp', 'albi', { id: 'alb1', off: 0 }, resolve, { budget: 6000 }));
+        assert.equal(albumTracks.ok, 1);
+        const trackFrame = frameOf(state.sent, state.sent.length - 1);
+        assert.equal(trackFrame.op, 'albi');
+        assert.deepEqual(trackFrame.a, { id: 'alb1', off: 0 });
+        assert.equal(viewLib.pageItems(albumTracks.d).length, 2);
+
+        // Start an album from the beginning or a selected track (context_uri + offset + device_id).
+        const playedAlbum = await new Promise(resolve => companion.command('sp', 'play', { c: 'spotify:album:alb1', off: 2, d: 'dev1' }, resolve, { budget: 8000 }));
+        assert.equal(playedAlbum.ok, 1);
+        const albumPlayFrame = frameOf(state.sent, state.sent.length - 1);
+        assert.equal(albumPlayFrame.op, 'play');
+        assert.equal(albumPlayFrame.dl, 7000);
+        assert.ok(albumPlayFrame.cid);
+        assert.deepEqual(albumPlayFrame.a, { c: 'spotify:album:alb1', off: 2, d: 'dev1' });
     } finally {
         companion.end();
         fs.rmSync(dir, { recursive: true, force: true });

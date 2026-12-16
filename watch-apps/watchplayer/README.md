@@ -23,6 +23,15 @@ keep them in the local project's `signing/` folder (or point
 - `pages/devices` — Auto + controllable Spotify devices (restricted excluded)
   from `sp/devices`; selection stored in `common/selection.js` and applied as
   `device_id` to player commands/playlist playback.
+- `pages/library` — one Library button on Now Playing opens a portrait hub:
+  **Liked Songs**, **Saved Albums**, **Playlists**, **Devices**. All lists fetch
+  on demand (no prefetch/poll).
+- `pages/liked` — 8-row paged Liked Songs (`sp/liked` -> `GET /me/tracks`); tap
+  a song to play it (`sp/play` with track URI + optional selected `device_id`).
+- `pages/albums` and `pages/album` — 8-row paged Saved Albums (`sp/albs` ->
+  `GET /me/albums`) and album tracks (`sp/albi` -> `GET /albums/{id}/tracks`);
+  Play album or tap a track starts album context at the beginning/selected
+  offset (+ optional `device_id`).
 - `pages/playlists` — bounded 8-row page of the signed-in user's playlists
   (`sp/pls`), UTF-8 byte-safe names from the phone, Prev/Next paging, no polling.
 - `pages/playlist` — bounded 8-row page of playlist items (`sp/pli`), Play

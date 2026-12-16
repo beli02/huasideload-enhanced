@@ -1,0 +1,90 @@
+/* Watch Fit 4 Spotify Library hub. Fixed 408x480 viewport, 376px content. */
+.page {
+  width: 408px;
+  height: 480px;
+  flex-direction: column;
+  align-items: center;
+  background-color: #0b0b0b;
+}
+
+.topbar {
+  width: 376px;
+  height: 34px;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.backbtn {
+  width: 104px;
+  height: 32px;
+  border-radius: 10px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+}
+
+.smallbtn {
+  width: 96px;
+  height: 24px;
+  font-size: 15px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.gap8 {
+  width: 8px;
+  height: 32px;
+}
+
+.title {
+  width: 264px;
+  height: 32px;
+  font-size: 22px;
+  color: #ffffff;
+  text-align: left;
+}
+
+.subtitle {
+  width: 376px;
+  height: 24px;
+  font-size: 15px;
+  color: #8a8a8a;
+  text-align: left;
+  margin-top: 6px;
+}
+
+.list {
+  width: 376px;
+  height: 344px;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.row {
+  width: 376px;
+  height: 66px;
+  border-radius: 14px;
+  background-color: #171717;
+  justify-content: center;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.rowlabel {
+  width: 348px;
+  height: 34px;
+  font-size: 22px;
+  color: #ffffff;
+  text-align: left;
+}
+
+.foot {
+  width: 376px;
+  height: 24px;
+  font-size: 14px;
+  color: #8a8a8a;
+  text-align: center;
+  margin-top: 6px;
+}

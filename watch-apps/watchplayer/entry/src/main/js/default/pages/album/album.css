@@ -1,0 +1,174 @@
+/* Watch Fit 4 Album tracks page. Fixed 408x480 viewport, 376px content. */
+.page {
+  width: 408px;
+  height: 480px;
+  flex-direction: column;
+  align-items: center;
+  background-color: #0b0b0b;
+}
+
+.topbar {
+  width: 376px;
+  height: 34px;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.backbtn {
+  width: 88px;
+  height: 32px;
+  border-radius: 10px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+}
+
+.gap8 {
+  width: 8px;
+  height: 32px;
+}
+
+.plname {
+  width: 280px;
+  height: 32px;
+  font-size: 18px;
+  color: #ffffff;
+  text-align: left;
+}
+
+.smallbtn {
+  width: 82px;
+  height: 24px;
+  font-size: 14px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.playrow {
+  width: 376px;
+  height: 38px;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.playbtn {
+  width: 376px;
+  height: 34px;
+  border-radius: 11px;
+  background-color: #1db954;
+  justify-content: center;
+  align-items: center;
+}
+
+.playlabel {
+  width: 356px;
+  height: 26px;
+  font-size: 18px;
+  color: #0b0b0b;
+  text-align: center;
+}
+
+.errline {
+  width: 376px;
+  height: 18px;
+  font-size: 13px;
+  color: #ff8a8a;
+  text-align: center;
+}
+
+.list {
+  width: 376px;
+  height: 304px;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.row {
+  width: 376px;
+  height: 36px;
+  border-radius: 10px;
+  background-color: #171717;
+  justify-content: center;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.rowlabel {
+  width: 356px;
+  height: 28px;
+  font-size: 16px;
+  color: #ffffff;
+  text-align: left;
+}
+
+.statepanel {
+  width: 376px;
+  height: 304px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin-top: 4px;
+}
+
+.statetitle {
+  width: 376px;
+  height: 44px;
+  font-size: 24px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.statehint {
+  width: 376px;
+  height: 58px;
+  font-size: 17px;
+  color: #b3b3b3;
+  text-align: center;
+  margin-top: 4px;
+}
+
+.statebtn {
+  width: 140px;
+  height: 40px;
+  border-radius: 13px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.navrow {
+  width: 376px;
+  height: 42px;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.navbtn {
+  width: 112px;
+  height: 36px;
+  border-radius: 12px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+}
+
+.navlabel {
+  width: 104px;
+  height: 28px;
+  font-size: 17px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.pagelabel {
+  width: 152px;
+  height: 28px;
+  font-size: 16px;
+  color: #b3b3b3;
+  text-align: center;
+}
