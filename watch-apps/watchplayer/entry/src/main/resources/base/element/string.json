@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "WatchPlayer Lite Wearable entry module"
+    },
+    {
+      "name": "MainAbility_desc",
+      "value": "WatchPlayer Hello World"
+    },
+    {
+      "name": "MainAbility_label",
+      "value": "WatchPlayer"
+    },
+    {
+      "name": "app_name",
+      "value": "WatchPlayer"
+    }
+  ]
+}

@@ -45,4 +45,9 @@ final class ServiceRegistry: ObservableObject {
     func connectionLost() {
         services.forEach { $0.connectionLost() }
     }
+
+    // Lets a service/auth manager refresh the settings UI when its status text changes.
+    func notifyChanged() {
+        objectWillChange.send()
+    }
 }

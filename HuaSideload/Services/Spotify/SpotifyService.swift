@@ -1,0 +1,622 @@
+import Foundation
+import Combine
+
+struct SpotifyUsageCounters: Equatable {
+    var enter = 0
+    var poll = 0
+    var state = 0
+    var command = 0
+    var error = 0
+    var staleFallback = 0
+    var playlistRequests = 0
+    var deviceRequests = 0
+    var libraryRequests = 0
+    var lastPollReason = ""
+
+    var totalStateFetches: Int { enter + poll + state }
+
+    var summary: String {
+        "Fetches \(totalStateFetches) (enter \(enter), poll \(poll), state \(state)) · Commands \(command) · Stale \(staleFallback) · Lists \(playlistRequests) · Devices \(deviceRequests) · Errors \(error)"
+    }
+}
+
+// Spotify companion service on the established platform. Tokens never leave the phone;
+// the watch receives compact snapshots/pages of at most 1000 UTF-8 bytes per frame.
+// Reads are single-flighted, commands are deduplicated by the router `cid`, and every
+// network phase shares the request's remaining monotonic deadline.
+@MainActor
+final class SpotifyService: CompanionService {
+    let id = "sp"
+    let displayName = "Spotify"
+    let access: ServiceAccess = .perApp
+    let mutatingOps: Set<String> = ["play", "pause", "next", "prev", "seek", "vol", "shuffle", "repeat", "like", "playpl"]
+
+    let config: SpotifyConfig
+    let auth: SpotifyAuthManager
+    let api: SpotifyAPIClient
+    let tracker: SpotifyPollTracker
+    private(set) var counters = SpotifyUsageCounters()
+
+    private weak var host: CompanionServiceHost?
+    private weak var registry: ServiceRegistry?
+    private let pageLimit = 8
+    private let maxLikedEntries = 16
+
+    private struct PlaybackCache {
+        var state: SpotifyPlaybackState
+        var fetchedAtClock: Int64
+        var liked: Int
+    }
+
+    private struct FetchedPlayback {
+        let state: SpotifyPlaybackState
+        let liked: Int
+    }
+
+    private final class FetchJob {
+        var task: Task<Result<FetchedPlayback, SpotifyAPIError>, Never>?
+        var completed = false
+    }
+
+    private var lastPlayback: PlaybackCache?
+    private var currentSessionID: String?
+    private var likedCache: [String: Bool] = [:]
+    private var likedOrder: [String] = []
+    private var activeFetchJob: FetchJob?
+    private var activeFetchWaiters = 0
+
+    init(config: SpotifyConfig,
+         auth: SpotifyAuthManager,
+         api: SpotifyAPIClient? = nil,
+         tracker: SpotifyPollTracker = SpotifyPollTracker()) {
+        self.config = config
+        self.auth = auth
+        self.api = api ?? auth.apiClient
+        self.tracker = tracker
+        auth.onTokensCleared = { [weak self] in
+            self?.handleTokensCleared()
+        }
+    }
+
+    var statusText: String {
+        if !config.isConfigured && !auth.hasStoredTokens { return "Configuration needed" }
+        switch auth.state {
+        case .signedIn:
+            return auth.reauthSoon ? "Signed in · reauth soon" : "Signed in"
+        case .authorizing:
+            return "Signing in…"
+        case .needsReauth:
+            return "Sign in again"
+        case .signedOut:
+            return "Not signed in"
+        case .error(let message):
+            return message
+        }
+    }
+
+    func attach(host: CompanionServiceHost, registry: ServiceRegistry) {
+        self.host = host
+        self.registry = registry
+    }
+
+    func connectionLost() {
+        cancelActiveFetch()
+        resetSessionCaches()
+        currentSessionID = nil
+        auth.connectionLost()
+    }
+
+    private func handleTokensCleared() {
+        // Do not cancel the active fetch here: invalid_grant is detected inside that fetch and
+        // must still be returned to its caller as `reauth`; only cached playback state is cleared.
+        resetSessionCaches()
+    }
+
+    private func resetSessionCaches() {
+        lastPlayback = nil
+        likedCache.removeAll()
+        likedOrder.removeAll()
+        tracker.reset()
+    }
+
+    private func prepareSession(_ context: ServiceContext) {
+        if currentSessionID != context.sessionID {
+            currentSessionID = context.sessionID
+            cancelActiveFetch()
+            resetSessionCaches()
+        }
+        if !auth.hasStoredTokens && lastPlayback != nil {
+            resetSessionCaches()
+        }
+    }
+
+    // MARK: - Request entry
+
+    func handle(_ request: ServiceRequest, context: ServiceContext) async -> ServicePayload {
+        prepareSession(context)
+        let budget = SpotifyBudget(deadline: context.deadline, clock: context.clock)
+        switch request.op {
+        case "auth":
+            return .ok(["in": auth.isSignedIn ? 1 : 0,
+                        "reauth": auth.state == .needsReauth ? 1 : 0])
+        case "enter", "poll", "state":
+            return await handleRead(op: request.op, context: context, budget: budget)
+        case "devices":
+            return await handleDevices(context: context, budget: budget)
+        case "pls":
+            return await handlePlaylists(args: request.args, context: context, budget: budget)
+        case "pli":
+            return await handlePlaylistItems(args: request.args, context: context, budget: budget)
+        case "play", "pause", "next", "prev", "seek", "vol", "shuffle", "repeat", "like", "playpl":
+            return await handleMutating(op: request.op, args: request.args, context: context, budget: budget)
+        default:
+            return .failure(code: .noop)
+        }
+    }
+
+    // MARK: - Reads (enter / poll / state)
+
+    private func handleRead(op: String, context: ServiceContext, budget: SpotifyBudget) async -> ServicePayload {
+        switch op {
+        case "enter": counters.enter += 1
+        case "poll": counters.poll += 1
+        default: counters.state += 1
+        }
+        counters.lastPollReason = op
+        let userAction = op != "poll"
+        do {
+            let fetched = try await fetchPlaybackShared(budget: budget)
+            let fetchedAt = context.clock.now()
+            return freshPlaybackPayload(fetched: fetched, fetchedAt: fetchedAt, context: context, userAction: userAction)
+        } catch let error as SpotifyAPIError {
+            switch error {
+            case .canceled:
+                return .failure(code: .canceled)
+            case .rate, .network, .server:
+                if let cache = lastPlayback {
+                    let now = context.clock.now()
+                    let playing = cache.state.isPlaying && !cache.state.nothingPlaying
+                    let nextPoll: Int
+                    if case .rate(let retryAfter) = error {
+                        nextPoll = tracker.recordRateLimit(retryAfterMillis: retryAfter, isPlaying: playing)
+                    } else {
+                        nextPoll = tracker.recordTransientFailure(isPlaying: playing)
+                    }
+                    return stalePayload(cache: cache, now: now, nextPoll: nextPoll)
+                }
+                return failurePayload(error, op: op)
+            case .quota:
+                _ = tracker.recordQuota()
+                return failurePayload(error, op: op)
+            case .auth, .invalidGrant, .invalidClient, .premium, .noDevice, .unauthorized, .timeout, .api, .badArguments, .tooBig, .noVolume:
+                return failurePayload(error, op: op)
+            }
+        } catch {
+            if Task.isCancelled { return .failure(code: .canceled) }
+            return failurePayload(.network, op: op)
+        }
+    }
+
+    private func freshPlaybackPayload(fetched: FetchedPlayback, fetchedAt: Int64, context: ServiceContext, userAction: Bool) -> ServicePayload {
+        guard auth.hasStoredTokens else {
+            resetSessionCaches()
+            return .failure(code: .auth)
+        }
+        if fetched.state.trackKind == "track", let uri = fetched.state.trackURI, fetched.liked >= 0 {
+            cacheLiked(uri: uri, liked: fetched.liked == 1)
+        }
+        lastPlayback = PlaybackCache(state: fetched.state, fetchedAtClock: fetchedAt, liked: fetched.liked)
+        let now = context.clock.now()
+        let progress = fetched.state.progress(atClock: now, fetchedAt: fetchedAt)
+        let nextPoll = tracker.recordSuccess(state: fetched.state, progressMs: progress, userAction: userAction)
+        let snapshot = SpotifySnapshot.make(from: fetched.state,
+                                            progressMs: progress,
+                                            stale: false,
+                                            nextPollMillis: nextPoll,
+                                            liked: fetched.liked)
+        return .ok(snapshot.dictionary())
+    }
+
+    private func stalePayload(cache: PlaybackCache, now: Int64, nextPoll: Int) -> ServicePayload {
+        counters.staleFallback += 1
+        counters.lastPollReason = "stale"
+        let progress = cache.state.progress(atClock: now, fetchedAt: cache.fetchedAtClock)
+        let snapshot = SpotifySnapshot.make(from: cache.state,
+                                            progressMs: progress,
+                                            stale: true,
+                                            nextPollMillis: nextPoll,
+                                            liked: cache.liked)
+        return .ok(snapshot.dictionary())
+    }
+
+    private func fetchPlaybackShared(budget: SpotifyBudget) async throws -> FetchedPlayback {
+        try budget.requireWork()
+        let job: FetchJob
+        if let existing = activeFetchJob, !existing.completed, existing.task != nil {
+            job = existing
+        } else {
+            let newJob = FetchJob()
+            let task = Task<Result<FetchedPlayback, SpotifyAPIError>, Never> { [weak self, weak newJob] in
+                let result: Result<FetchedPlayback, SpotifyAPIError>
+                if let self {
+                    result = await self.fetchPlaybackFresh(budget: budget)
+                } else {
+                    result = .failure(.canceled)
+                }
+                newJob?.completed = true
+                if let self, let newJob, self.activeFetchJob === newJob {
+                    self.activeFetchJob = nil
+                }
+                return result
+            }
+            newJob.task = task
+            activeFetchJob = newJob
+            job = newJob
+        }
+        guard let task = job.task else { throw SpotifyAPIError.canceled }
+        activeFetchWaiters += 1
+        let awaited = await spotifyAwait(task, budget: budget)
+        activeFetchWaiters = max(0, activeFetchWaiters - 1)
+        if activeFetchWaiters == 0 && !job.completed {
+            job.task?.cancel()
+            if activeFetchJob === job { activeFetchJob = nil }
+        }
+        switch awaited {
+        case .cancelled:
+            throw SpotifyAPIError.canceled
+        case .timedOut:
+            throw SpotifyAPIError.timeout
+        case .value(let result):
+            switch result {
+            case .success(let fetched): return fetched
+            case .failure(let error): throw error
+            }
+        }
+    }
+
+    private func fetchPlaybackFresh(budget: SpotifyBudget) async -> Result<FetchedPlayback, SpotifyAPIError> {
+        do {
+            let json = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                try await api.fetchPlayback(token: token, budget: requestBudget)
+            }
+            var state = SpotifyPlaybackMapper.map(json: json, liked: -1)
+            var liked = -1
+            if state.trackKind == "track", let uri = state.trackURI, SpotifyConfig.isValidSpotifyURI(uri) {
+                if let cached = likedCache[uri] {
+                    liked = cached ? 1 : 0
+                } else if budget.remaining() >= 500 {
+                    counters.libraryRequests += 1
+                    do {
+                        let saved = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                            try await api.libraryContains(token: token, uri: uri, budget: requestBudget)
+                        }
+                        cacheLiked(uri: uri, liked: saved)
+                        liked = saved ? 1 : 0
+                    } catch {
+                        // Liked state is optional metadata; never fail the snapshot for it.
+                    }
+                }
+            }
+            state.liked = liked
+            return .success(FetchedPlayback(state: state, liked: liked))
+        } catch let error as SpotifyAPIError {
+            return .failure(error)
+        } catch {
+            if Task.isCancelled { return .failure(.canceled) }
+            return .failure(.network)
+        }
+    }
+
+    private func cacheLiked(uri: String, liked: Bool) {
+        if likedCache[uri] == nil {
+            likedOrder.append(uri)
+        }
+        likedCache[uri] = liked
+        while likedOrder.count > maxLikedEntries {
+            let old = likedOrder.removeFirst()
+            likedCache.removeValue(forKey: old)
+        }
+    }
+
+    private func cancelActiveFetch() {
+        if let job = activeFetchJob {
+            job.task?.cancel()
+            activeFetchJob = nil
+        }
+    }
+
+    // MARK: - Devices
+
+    private func handleDevices(context: ServiceContext, budget: SpotifyBudget) async -> ServicePayload {
+        counters.deviceRequests += 1
+        do {
+            let raw = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                try await api.fetchDevices(token: token, budget: requestBudget)
+            }
+            let summaries: [SpotifyDeviceSummary] = raw.map { dict in
+                let id = SpotifyPlaybackMapper.stringValue(dict["id"])
+                let name = SpotifyPlaybackMapper.nonEmptyString(dict["name"]) ?? "Device"
+                let type = SpotifyPlaybackMapper.stringValue(dict["type"])
+                let active = SpotifyPlaybackMapper.boolValue(dict["is_active"])
+                return SpotifyDeviceSummary(id: id, name: name, type: type, isActive: active)
+            }
+            return .ok(SpotifyPageEncoder.devicesData(summaries))
+        } catch let error as SpotifyAPIError {
+            return failurePayload(error, op: "devices")
+        } catch {
+            if Task.isCancelled { return .failure(code: .canceled) }
+            return failurePayload(.network, op: "devices")
+        }
+    }
+
+    // MARK: - Playlists
+
+    private func handlePlaylists(args: [String: Any], context: ServiceContext, budget: SpotifyBudget) async -> ServicePayload {
+        guard let offset = offsetArg(args["off"], defaultValue: 0) else {
+            return failurePayload(.badArguments, op: "pls")
+        }
+        counters.playlistRequests += 1
+        do {
+            let page = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                try await api.fetchPlaylists(token: token, offset: offset, limit: self.pageLimit, budget: requestBudget)
+            }
+            let summaries: [SpotifyPlaylistSummary] = page.items.prefix(self.pageLimit).compactMap { dict in
+                guard let id = SpotifyPlaybackMapper.nonEmptyString(dict["id"]) else { return nil }
+                let name = SpotifyPlaybackMapper.nonEmptyString(dict["name"]) ?? "Playlist"
+                return SpotifyPlaylistSummary(id: id, name: name)
+            }
+            return .ok(SpotifyPageEncoder.playlistsData(summaries, offset: offset, more: page.more))
+        } catch let error as SpotifyAPIError {
+            return failurePayload(error, op: "pls")
+        } catch {
+            if Task.isCancelled { return .failure(code: .canceled) }
+            return failurePayload(.network, op: "pls")
+        }
+    }
+
+    private func handlePlaylistItems(args: [String: Any], context: ServiceContext, budget: SpotifyBudget) async -> ServicePayload {
+        guard let playlistID = args["id"] as? String, SpotifyConfig.isValidPlaylistID(playlistID),
+              let offset = offsetArg(args["off"], defaultValue: 0) else {
+            return failurePayload(.badArguments, op: "pli")
+        }
+        counters.playlistRequests += 1
+        do {
+            let page = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                try await api.fetchPlaylistItems(token: token, playlistID: playlistID, offset: offset,
+                                                 limit: self.pageLimit, budget: requestBudget)
+            }
+            let entries: [SpotifyPlaylistItem] = page.items.prefix(self.pageLimit).map { entry in
+                // December 2026 Personal tier: Get Playlist Items uses `item`; older payloads had `track`.
+                let item = (entry["item"] as? [String: Any]) ?? (entry["track"] as? [String: Any])
+                guard let item else {
+                    return SpotifyPlaylistItem(id: "", name: "Unavailable", artist: "")
+                }
+                let isLocal = SpotifyPlaybackMapper.boolValue(item["is_local"])
+                var id = SpotifyPlaybackMapper.stringValue(item["id"])
+                if isLocal || !SpotifyConfig.isValidPlaylistID(id) { id = "" }
+                let name = SpotifyPlaybackMapper.nonEmptyString(item["name"]) ?? "Unavailable"
+                var artist = ""
+                if let artists = item["artists"] as? [[String: Any]], !artists.isEmpty {
+                    artist = artists.compactMap { SpotifyPlaybackMapper.nonEmptyString($0["name"]) }.joined(separator: ", ")
+                } else if let show = item["show"] as? [String: Any] {
+                    artist = SpotifyPlaybackMapper.nonEmptyString(show["name"]) ?? "Podcast"
+                }
+                return SpotifyPlaylistItem(id: id, name: name, artist: artist)
+            }
+            return .ok(SpotifyPageEncoder.playlistItemsData(entries, offset: offset, more: page.more))
+        } catch let error as SpotifyAPIError {
+            return failurePayload(error, op: "pli")
+        } catch {
+            if Task.isCancelled { return .failure(code: .canceled) }
+            return failurePayload(.network, op: "pli")
+        }
+    }
+
+    // MARK: - Mutating commands
+
+    private func handleMutating(op: String, args: [String: Any], context: ServiceContext, budget: SpotifyBudget) async -> ServicePayload {
+        counters.command += 1
+        counters.lastPollReason = "command:\(op)"
+        do {
+            try budget.requireWork()
+            switch op {
+            case "play":
+                let u = args["u"]
+                let c = args["c"]
+                if u != nil && c != nil { throw SpotifyAPIError.badArguments }
+                var body: [String: Any]?
+                if let rawU = u {
+                    guard let uri = rawU as? String, SpotifyConfig.isValidSpotifyURI(uri) else {
+                        throw SpotifyAPIError.badArguments
+                    }
+                    let kind = SpotifyConfig.uriKind(uri)
+                    if kind == "track" || kind == "episode" {
+                        body = ["uris": [uri]]
+                    } else {
+                        body = ["context_uri": uri]
+                    }
+                } else if let rawC = c {
+                    guard let uri = rawC as? String, SpotifyConfig.isValidSpotifyURI(uri) else {
+                        throw SpotifyAPIError.badArguments
+                    }
+                    body = ["context_uri": uri]
+                }
+                _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                    try await api.play(token: token, body: body, budget: requestBudget)
+                }
+
+            case "pause":
+                _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                    try await api.pause(token: token, budget: requestBudget)
+                }
+
+            case "next":
+                _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                    try await api.next(token: token, budget: requestBudget)
+                }
+
+            case "prev":
+                _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                    try await api.previous(token: token, budget: requestBudget)
+                }
+
+            case "seek":
+                guard let position = intArg(args["p"]), position >= 0 else {
+                    throw SpotifyAPIError.badArguments
+                }
+                var clamped = position
+                if let duration = lastPlayback?.state.durationMs, duration > 0 {
+                    clamped = min(position, Int(duration))
+                }
+                _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                    try await api.seek(token: token, positionMs: clamped, budget: requestBudget)
+                }
+
+            case "vol":
+                guard let volume = intArg(args["v"]), (0...100).contains(volume) else {
+                    throw SpotifyAPIError.badArguments
+                }
+                if lastPlayback?.state.supportsVolume == false {
+                    throw SpotifyAPIError.noVolume
+                }
+                _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                    try await api.setVolume(token: token, percent: volume, budget: requestBudget)
+                }
+
+            case "shuffle":
+                guard let on = intArg(args["on"]), on == 0 || on == 1 else {
+                    throw SpotifyAPIError.badArguments
+                }
+                _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                    try await api.setShuffle(token: token, on: on == 1, budget: requestBudget)
+                }
+
+            case "repeat":
+                guard let mode = args["m"] as? String, ["off", "track", "context"].contains(mode) else {
+                    throw SpotifyAPIError.badArguments
+                }
+                _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                    try await api.setRepeat(token: token, mode: mode, budget: requestBudget)
+                }
+
+            case "like":
+                guard let on = intArg(args["on"]), on == 0 || on == 1 else {
+                    throw SpotifyAPIError.badArguments
+                }
+                let uri: String
+                if let raw = args["u"] {
+                    guard let value = raw as? String, SpotifyConfig.isValidSpotifyURI(value) else {
+                        throw SpotifyAPIError.badArguments
+                    }
+                    uri = value
+                } else if let cache = lastPlayback, cache.state.trackKind == "track",
+                          let current = cache.state.trackURI, SpotifyConfig.isValidSpotifyURI(current) {
+                    uri = current
+                } else {
+                    throw SpotifyAPIError.badArguments
+                }
+                let saved = on == 1
+                _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                    try await api.modifyLibrary(token: token, uri: uri, saved: saved, budget: requestBudget)
+                }
+                cacheLiked(uri: uri, liked: saved)
+                if var cache = lastPlayback, cache.state.trackURI == uri {
+                    cache.liked = saved ? 1 : 0
+                    cache.state.liked = saved ? 1 : 0
+                    lastPlayback = cache
+                }
+
+            case "playpl":
+                guard let uri = args["u"] as? String, SpotifyConfig.uriKind(uri) == "playlist" else {
+                    throw SpotifyAPIError.badArguments
+                }
+                let offset = offsetArg(args["off"], defaultValue: 0) ?? -1
+                guard offset >= 0 else { throw SpotifyAPIError.badArguments }
+                var body: [String: Any] = ["context_uri": uri]
+                if offset > 0 { body["offset"] = ["position": offset] }
+                _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                    try await api.play(token: token, body: body, budget: requestBudget)
+                }
+
+            default:
+                return .failure(code: .noop)
+            }
+            host?.log(.info, "Spotify command \(op) ok")
+            return await postCommandSnapshot(context: context, budget: budget)
+        } catch let error as SpotifyAPIError {
+            if error == .canceled { return .failure(code: .canceled) }
+            return failurePayload(error, op: op)
+        } catch {
+            if Task.isCancelled { return .failure(code: .canceled) }
+            return failurePayload(.network, op: op)
+        }
+    }
+
+    private func postCommandSnapshot(context: ServiceContext, budget: SpotifyBudget) async -> ServicePayload {
+        do {
+            let fetched = try await fetchPlaybackShared(budget: budget)
+            let fetchedAt = context.clock.now()
+            return freshPlaybackPayload(fetched: fetched, fetchedAt: fetchedAt, context: context, userAction: true)
+        } catch {
+            // The mutation already succeeded. Never report it as failed because the follow-up
+            // state read did not fit; return the freshest snapshot marked stale with nx=0 so the
+            // watch refreshes state before the next control.
+            _ = tracker.recordStop()
+            if let cache = lastPlayback {
+                let now = context.clock.now()
+                let progress = cache.state.progress(atClock: now, fetchedAt: cache.fetchedAtClock)
+                let snapshot = SpotifySnapshot.make(from: cache.state, progressMs: progress,
+                                                    stale: true, nextPollMillis: 0, liked: cache.liked)
+                counters.staleFallback += 1
+                return .ok(snapshot.dictionary())
+            }
+            let snapshot = SpotifySnapshot.make(from: .empty, progressMs: 0, stale: true,
+                                                nextPollMillis: 0, liked: -1)
+            return .ok(snapshot.dictionary())
+        }
+    }
+
+    // MARK: - Authorized request (refreshes once and retries once on 401)
+
+    private func authorizedRequest<T>(budget: SpotifyBudget,
+                                      _ operation: (String, SpotifyBudget) async throws -> T) async throws -> T {
+        try budget.requireWork()
+        var token = try await auth.validAccessToken(budget: budget)
+        try budget.requireWork()
+        do {
+            return try await operation(token, budget)
+        } catch SpotifyAPIError.unauthorized {
+            try budget.requireWork()
+            token = try await auth.validAccessToken(budget: budget, forceRefresh: true)
+            try budget.requireWork()
+            do {
+                return try await operation(token, budget)
+            } catch SpotifyAPIError.unauthorized {
+                auth.invalidateAfterUnauthorized()
+                throw SpotifyAPIError.invalidGrant
+            }
+        }
+    }
+
+    // MARK: - Failure mapping / helpers
+
+    private func failurePayload(_ error: SpotifyAPIError, op: String) -> ServicePayload {
+        let code = error.serviceCode
+        if code != .canceled { counters.error += 1 }
+        host?.log(.info, "Spotify \(op) failed: \(code.rawValue)")
+        return .failure(code: code)
+    }
+
+    private func intArg(_ raw: Any?) -> Int? {
+        guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let value = number.intValue
+        guard number.doubleValue == Double(value) else { return nil }
+        return value
+    }
+
+    private func offsetArg(_ raw: Any?, defaultValue: Int) -> Int? {
+        if raw == nil { return defaultValue }
+        guard let value = intArg(raw), value >= 0, value <= 100_000 else { return nil }
+        return value
+    }
+}

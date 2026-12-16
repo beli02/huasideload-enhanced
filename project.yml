@@ -32,6 +32,13 @@ targets:
         CFBundleShortVersionString: "1.5.3"
         CFBundleVersion: "14"
         NSBluetoothAlwaysUsageDescription: Needed to connect to your Huawei watch over Bluetooth.
+        # Public Spotify Client ID from Config/local.env (never a client secret). Empty = Spotify settings explains how to configure it.
+        SpotifyClientID: ${SPOTIFY_CLIENT_ID}
+        # Spotify OAuth redirect for Authorization Code + PKCE; must match the Spotify Developer Dashboard exactly.
+        CFBundleURLTypes:
+          - CFBundleURLName: huasideload-spotify
+            CFBundleTypeRole: Editor
+            CFBundleURLSchemes: [huasideload-spotify]
         # voip: the watch speaker rings the watch with a CallKit call (refused without it); audio: keeps it playing when locked
         UIBackgroundModes: [bluetooth-central, audio, voip]
         # The app's Documents folder in Finder/iTunes (PC) and the Files app: drop .bin apps and .hwt faces there (#13)

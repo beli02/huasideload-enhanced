@@ -25,7 +25,163 @@ actually happened.
   App permissions shows `com.vesstra.watchplayer` Verified certificate;
   see below). Physical multi-app routing remains deferred until a second
   useful watch app exists.
-- No Spotify work has started.
+- **Checkpoint 8 (C7): Spotify authentication, secure tokens/refresh,
+  SpotifyService in registry/permissions, adaptive read-only snapshots and
+  WatchPlayer remote — complete in code and automated tests; pending Spotify
+  developer registration/account authorization/physical deployment** (see
+  below).
+- **Checkpoint 9 (C8): controls, playlist browsing/playback, duplicate
+  protection and measurement — in progress** (see below).
+
+## Checkpoint 8 (C7) — Spotify authentication, adaptive service and watch player
+
+Date: 2026-12-16. API requirements re-verified against Spotify's December 2026
+Personal-tier documentation before coding (sources at the end of this section).
+
+### Verified Spotify facts (2026-12-16)
+
+- **Tiers/eligibility:** new apps are **Personal** (formerly Development Mode).
+  App owner needs an active **Spotify Premium** subscription; Personal apps can
+  serve the owner and up to **5** other users added in User Management (shared
+  developer-account quota). Business tier is for registered businesses/KYB.
+- **Auth:** Authorization Code + **PKCE S256**, no client secret. Custom mobile
+  scheme redirect is allowed and must match the Dashboard exactly:
+  `huasideload-spotify://callback`. Access tokens last **1 hour**; **refresh
+  tokens expire after 180 days from original authorization** and refreshing does
+  not extend that. Refresh with PKCE sends `grant_type=refresh_token`,
+  `refresh_token`, `client_id` (no secret, no Basic header). Rotate the stored
+  refresh token when returned. `invalid_grant` -> clear tokens + re-authorize;
+  `invalid_client` -> configuration error, keep tokens; 429/5xx/network ->
+  keep tokens.
+- **Playback restrictions:** player commands require Premium and an **active
+  Spotify Connect device** (404 `NO_ACTIVE_DEVICE`); 403 can mean Premium or
+  restricted device; honor `actions.disallows` and `device.is_restricted`.
+  `/me` no longer returns `product`, so Premium is detected from command
+  errors, not profile.
+- **Endpoints used:** `GET /me/player` (with
+  `additional_types=episode`), `/me/player/devices`, `PUT /me/player/play`
+  (optional body `uris` / `context_uri` / `offset`), `PUT /me/player/pause`,
+  `POST /me/player/next|previous`, `PUT /me/player/seek|volume|shuffle|repeat`,
+  `PUT`/`DELETE /me/library?uris=...`, `GET /me/library/contains?uris=...`,
+  `GET /me/playlists`, `GET /playlists/{id}/items` (December 2026 correction:
+  accessible user-owned playlists expose items without ownership/collaboration,
+  subject to visibility/auth; Spotify-owned editorial playlists return 404).
+- **Quota/rate limits:** both return HTTP 429 + `Retry-After`; body
+  `reason:"QUOTA_EXCEEDED"` is quota (stop automatic polling/retries until user
+  action/later), otherwise rate limit.
+- **Scopes requested:** `user-read-playback-state`,
+  `user-modify-playback-state`, `user-read-currently-playing`,
+  `playlist-read-private`, `playlist-read-collaborative`, `user-library-read`,
+  `user-library-modify`.
+- **Account/scopes not verified live:** no real account authorization or
+  physical device test has run yet (requires the user's Client ID and Premium
+  sign-in).
+
+### iPhone implementation
+
+| File | Role |
+|---|---|
+| `Services/Spotify/SpotifyConfig.swift` | Public Client ID from Info.plist (`SpotifyClientID`), fixed redirect `huasideload-spotify://callback`, scopes, authorize URL builder, strict Spotify URI/playlist ID validation. No secret. |
+| `Services/Spotify/SpotifyModels.swift` | Typed Spotify errors -> protocol `ServiceErrorCode` mapping, shared deadline budget, cancellation/deadline-aware `spotifyAwait` race helper, token/response models, playback state + compact snapshot mapper (UTF-8 byte truncation), disallow/restricted bitmask, `SpotifyPollTracker` using the existing pure `AdaptivePollPolicy`, and UTF-8 byte-safe page encoders capped at 880 data bytes so the final frame stays ≤1000 bytes. |
+| `Services/Spotify/SpotifyTokenStore.swift` | Dedicated Keychain backend (`HuaSideloadSpotify` service, `AfterFirstUnlockThisDeviceOnly`, device-only) with injectable backend for tests; no UserDefaults fallback. |
+| `Services/Spotify/SpotifyAuthManager.swift` | PKCE S256 verifier/challenge/state, `ASWebAuthenticationSession` boundary, state-checked callback handling, code exchange (8 s foreground budget), token expiry with 60 s margin, 170-day reauth warning, single-flight refresh shared by waiters with per-waiter deadline (timed-out waiter does not cancel another waiter; all waiters gone/connection loss cancels), refresh-token rotation, `authorizedAt` preservation, invalid_grant/invalid_client/network handling, bounded refresh counter. |
+| `Services/Spotify/SpotifyAPIClient.swift` | Explicit `SpotifyHTTPTransport` boundary + ephemeral URLSession transport whose request timeout is the remaining deadline; OAuth token form requests; API request builder; maps 401/403/404/429/5xx and token errors; parses `Retry-After`; all endpoints used above. |
+| `Services/Spotify/SpotifyService.swift` | `CompanionService` (`id:"sp"`, `.perApp`, `mutatingOps`); single-flight state fetch (`enter`/`poll`/`state`) with no multi-second stale cache on entry; 401 refresh-once/retry-once within the same deadline; stale snapshot fallback on network/5xx/rate with adaptive `nx` backoff; quota/auth/reauth/premium/no-device/novol error mapping; optional liked lookup with bounded per-session cache; commands (`play`, `pause`, `next`, `prev`, `seek`, `vol`, `shuffle`, `repeat`, `like`, `playpl`) with post-command fresh snapshot or stale fallback when the follow-up read fails, never reporting a succeeded mutation as failed; paged `pls`/`pli`/`devices`; `auth` op returns only `in`/`reauth`; connection-loss/new-session cache clearing; redacted logs and bounded usage counters. No tokens ever sent to the watch or logged. |
+| `Services/Spotify/SpotifyWebAuthSession.swift` | App-only live `ASWebAuthenticationSession` wrapper + presentation anchor. |
+| `Services/Spotify/SpotifySettingsView.swift` | Existing-style Spotify section in Features: configuration hint, status, reauth warning, error text, Sign in/Cancel/Sign out, usage/refresh counters. No tokens shown. |
+
+### Integration and configuration
+
+- `PlatformFeature` now constructs the Spotify config/token store/auth
+  manager/service and registers `[EchoService(), SpotifyService]` in the
+  existing `ServiceRegistry`/`ServiceRouter`; per-app verified identity + grant
+  gate is unchanged (Spotify is `.perApp`, default deny). Auth changes notify
+  the registry so settings status refreshes.
+- `PlatformSettingsView` renders `SpotifySettingsView` and keeps the existing
+  Companion services/App permissions sections.
+- `project.yml`: adds `SpotifyClientID: ${SPOTIFY_CLIENT_ID}` (public, from
+  local config) and `CFBundleURLTypes` scheme `huasideload-spotify`;
+  `UIBackgroundModes` unchanged. `generate.sh` exports `SPOTIFY_CLIENT_ID`
+  (default empty); `Config/local.env.example` documents it and the exact
+  redirect URI. `Config/local.env` remains local/ignored.
+- `Package.swift`: adds the new pure Spotify files to the macOS test target.
+- **Shared upstream files touched:** `Platform/PlatformFeature.swift`,
+  `Platform/PlatformSettingsView.swift`, `Platform/ServiceRegistry.swift`
+  (additive `notifyChanged()`), `project.yml`, `generate.sh`, `Package.swift`,
+  `.gitignore`. Core BLE/pairing/session/bridge/Hello/ContentView unchanged.
+- **WatchPlayer 1.0.4 source is included in Git** at
+  `watch-apps/watchplayer/` with build/sign scripts (local signing materials
+  stay outside Git via `WATCHPLAYER_SIGNING_DIR`) and `tests/watch/run.mjs`.
+  C7 commit snapshot contains the player page; C8 adds playlist pages.
+
+### WatchPlayer player UI (C7)
+
+- New `common/spotifyView.js` pure ES5 view logic: snapshot→view mapping,
+  disallow/restricted flags, loading/disconnected/unauthorized/denied/premium/
+  no-active-device/nothing-playing/ad/error states, local progress
+  interpolation and page-label helpers.
+- New `pages/player` fixed 466×466 Lite layout (explicit pixel sizes, only
+  proven CSS properties): link/refresh top bar, artwork placeholder, title/
+  artist/device, progress bar + elapsed/duration/status, Prev / Play-Pause /
+  Next, Like, state panels with Retry. `onShow` opens a fresh page session and
+  immediately sends `sp/enter`; polls only from phone `nx` while visible and
+  idle; local 1 s progress interpolation with no network; commands use
+  `companion.command` with per-intent `cid` and 8 s budget; rapid taps blocked
+  while busy; auth/denied/premium/node-device/timeout/api states handled;
+  `onHide`/`onDestroy` clear timers/session. Version bumped to `1.0.4`
+  (`1000004`).
+- `common/bridge.js`, `common/companion.js` reused unchanged (verified C5/C6
+  libraries); `pages/index` now routes to `pages/player` after the splash.
+
+### Automated validation
+
+- `swift test`: **177 tests, 0 failures** (156 existing + **21** new Spotify
+  tests in `Tests/HuaSideloadParsingTests/SpotifyTests.swift`). Coverage:
+  authorize URL/scopes/URI validation; PKCE RFC vector/charset; token store
+  round-trip/corrupt/no fallback; sign-in success/bad state/cancel/denied/
+  invalid_client/missing config; proactive refresh rotation/authorizedAt/
+  invalid_grant/invalid_client/network/missing tokens/reauth-soon; single-flight
+  refresh with short-waiter timeout and connection-loss cancellation; snapshot
+  mapper/disallow/restricted/episode/ad/no-device/UTF-8 truncation/wire size;
+  adaptive poll policy + 30-minute simulation (far below fixed 3 s polling);
+  UTF-8 page encoders ≤1000-byte frames; API error mapping (429 quota vs rate,
+  403 premium, 404 nodevice vs playlist 404, 5xx, token errors) and request
+  query/body/header/timeout construction; service reads fresh snapshot/liked
+  cache/stale interpolation and backoff/quota/rate/timeout/noop; 401
+  refresh-once/retry-once and second-401 reauth; commands request shapes/args/
+  no-volume/post-fetch stale ok/no mutation retry; playlist/device/editorial
+  404 separation; single-flight concurrent reads; auth op/session reset/
+  counters/sign-out; router+registry permission fail-closed/denied/grant/
+  disabled/mutating cid requirement/duplicate cid replay without second Spotify
+  call/connection loss/≤1000-byte frame.
+- `node tests/watch/run.mjs`: **15 tests, 0 failures** (13 existing + 2 Spotify
+  view/simulated flow tests: snapshot states/disallows/interpolation; simulated
+  enter→adaptive poll→`nx=0` stop→command cid/dl→auth error→playlist response).
+- WatchPlayer 1.0.4 C7 build with existing legacy-Lite pipeline + local
+  signing: `RESULT: OK`, C7 repo snapshot artifact SHA-256
+  `1491986bcbc9f19ae80c5c8e29d944e0bc857f2d70d1ff19e06a3b6b57ed201f`
+  (rebuilt from `watch-apps/watchplayer` with
+  `WATCHPLAYER_SIGNING_DIR=.../signing`). C8 adds playlist pages and rebuilds.
+- iPhone Release archive for `generic/platform=iOS` with signing disabled:
+  **ARCHIVE SUCCEEDED**. Unsigned validation IPA:
+  `build/HuaSideload-1.5.3-spotify-c7-unsigned.ipa` (~2.5 MB),
+  SHA-256 `84eea130ed97852847c5d322a7f7a6cc452b35c377d4781e39caf40e373b23c0`;
+  Info.plist has `CFBundleURLTypes` scheme `huasideload-spotify`,
+  `SpotifyClientID=""` (no placeholder/secrets), bundle
+  `com.example.huasideload`, background modes unchanged, unsigned.
+- **Not yet done (requires user):** create Spotify Developer app/Personal tier
+  (needs Premium owner), set Client ID/redirect in Dashboard +
+  `Config/local.env`, sign/install IPA through Signulous, authorize account,
+  grant Spotify for verified `com.vesstra.watchplayer`, physical permission
+  denial/approval read test with iPhone locked, physical playback/controls/
+  playlists/polling measurement. No live Spotify account/device test has run.
+
+### Sources verified (2026-12-16)
+
+Spotify for Developers Personal docs: Access tiers, Authorization Code with
+PKCE Flow, Redirect URIs, Scopes, Quotas & Rate Limits, Refresh Tokens, Access
+Token, December 2026 changelog, February 2026 changelog, Control Playback
+tutorial, Get Playlist Items, Check/Save Library Items.
 
 ## Checkpoint 1 — discovery and baseline
 

@@ -1,0 +1,69 @@
+# WatchPlayer — Spotify remote for Huawei Watch Fit 4
+
+Bundle name: **`com.vesstra.watchplayer`**. Lite Wearable (JS FA: HML/CSS/JS),
+reusing the verified HuaSideload bridge (`common/bridge.js`), the hardened
+`common/companion.js` SDK, the existing signing key/certificate/profile and the
+upstream legacy-Lite build pipeline. Signing materials are **not** committed;
+keep them in the local project's `signing/` folder (or point
+`WATCHPLAYER_SIGNING_DIR` at it).
+
+## Pages
+
+- `pages/index` — plain splash; routes to the player after ~400 ms (the verified
+  bridge must not start on the first launch page).
+- `pages/player` — Spotify now-playing remote: title, artist, device, playing /
+  paused / stale status, local 1 s progress interpolation, progress bar, Prev /
+  Play-Pause / Next, Like, Playlists, Refresh and phone/link status. State
+  panels cover loading, disconnected, not signed in / reauth, denied/unverified/
+  disabled, Premium required, no active device, nothing playing, advertisement,
+  quota/rate/API errors and stale snapshots.
+- `pages/playlists` — bounded 8-row page of the signed-in user's playlists
+  (`sp/pls`), UTF-8 byte-safe names from the phone, Prev/Next paging, no polling.
+- `pages/playlist` — bounded 8-row page of playlist items (`sp/pli`), Play
+  playlist / tap a track to play via `sp/playpl` with the playlist offset.
+  Editorial playlists may return 404 for items; the Play playlist button stays
+  available because playback availability is separate from browsing.
+
+## Adaptive polling and commands
+
+- On page entry the player immediately sends `sp/enter` (budget 6000 ms,
+  `dl=5000`). While playing, the phone returns `nx` (initial 10 s, ×1.5 up to
+  30 s, clamped near track end); the watch schedules one `sp/poll` only while
+  visible and idle. `nx=0` stops polling (paused / idle / no device / errors).
+- Progress advances locally once per second with no network traffic; snapshots
+  resync the anchor.
+- Mutating controls (`play`, `pause`, `next`, `prev`, `like`, `playpl`) use
+  `companion.command` with a per-intent `cid`, budget 8000 ms (`dl=7000`),
+  button disable while in flight, command preemption of reads and no automatic
+  mutation retries. After an uncertain timeout the UI falls back to a
+  disconnected/refresh state before destructive actions are re-enabled.
+
+## Build and sign (existing pipeline)
+
+From this directory, with the local Huawei signing materials available:
+
+```bash
+WATCHPLAYER_SIGNING_DIR=/path/to/HuaweiWatchSideloading/signing ./scripts/build.sh
+```
+
+`scripts/build.sh` invokes `huawei-watch-sideload-ios/tools/build-watch-app.sh`
+(the verified legacy Lite Wearable builder: ace-loader + restool + haptobin)
+and then `scripts/sign.sh`, which uses `hap-sign-tool.jar` and validates with
+`tools/check-watch-bin.py`. Outputs `WatchPlayer.bin` (signed; keep private,
+contains the watch UDID/profile) and `build/out/unsigned.bin`.
+
+`WATCHPLAYER_SIGNING_DIR` must contain `watchplayer.p12`,
+`keystore-password.txt`, `watchplayer.cer` (leaf→intermediate→root) and
+`WatchPlayerProfileDebug.p7b` (bundle `com.vesstra.watchplayer`, watch Developer
+UDID). None of these files are in Git. The debug profile currently expires
+2026-12-30 10:26 UTC.
+
+## Automated tests
+
+```bash
+node tests/watch/run.mjs
+```
+
+Simulated Wear Engine tests for the bridge/companion SDK plus pure
+`spotifyView.js` snapshot/state/interpolation tests and the Spotify
+enter→adaptive-poll→command→error→playlist flow. No watch or Bluetooth needed.

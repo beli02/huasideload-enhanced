@@ -234,3 +234,27 @@ Short, dated architectural/product decisions. The full reasoning lives in
   tokens, 6-month refresh tokens, playback-control endpoints, `/me/library`,
   `/playlists/{id}/items`, `product` removed from `/me`, 429 quota vs rate
   limit).
+
+## 2026-12-16 — C7 Spotify auth/service decisions
+
+- **D-025 — Spotify Web API with Authorization Code + PKCE and Keychain-only
+  tokens.** No client secret or App Remote framework; public Client ID from
+  `Config/local.env` via Info.plist (`SpotifyClientID`), redirect
+  `huasideload-spotify://callback` registered exactly in Dashboard/Info.plist;
+  access tokens in a dedicated Keychain service (`AfterFirstUnlockThisDeviceOnly`,
+  no UserDefaults fallback); refresh tokens rotated and authorizedAt preserved
+  with a 170-day reauth warning; single-flight refresh with per-waiter deadline
+  and connection-loss cancellation. Tokens never sent to the watch/logged.
+- **D-026 — Spotify service is a normal `.perApp` companion service.** It is
+  registered alongside Echo in `ServiceRegistry`; verified identity + explicit
+  per-app grant + global enable all apply. `enter`/`poll`/`state` use one
+  coordinated deadline and a shared single-flight fetch (no multi-second stale
+  cache on entry); stale snapshot only as fallback on network/5xx/rate with
+  `nx` backoff; 401 refreshes once and retries once in the same budget;
+  commands never auto-retry; `like` uses `/me/library` and
+  `/me/library/contains` (Dec 2026 endpoint shape); playlist item browsing
+  uses `/playlists/{id}/items` and treats editorial/404 browsing failure
+  separately from `playpl` playback. `SpotifyPollTracker` reuses the pure
+  `AdaptivePollPolicy`; no phone polling timer. WatchPlayer 1.0.4 source/build
+  scripts/tests are included in Git under `watch-apps/watchplayer` with
+  signing materials kept local.

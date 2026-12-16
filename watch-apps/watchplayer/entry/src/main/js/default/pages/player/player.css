@@ -1,0 +1,316 @@
+/* Watch Fit 4 Spotify remote player. Fixed 466x466 design canvas, explicit pixel
+   sizes on every component, only Lite Wearable-proven layout properties. */
+.page {
+  width: 466px;
+  height: 466px;
+  flex-direction: column;
+  align-items: center;
+  background-color: #0b0b0b;
+}
+
+.topbar {
+  width: 430px;
+  height: 38px;
+  flex-direction: row;
+  align-items: center;
+}
+
+.linktext {
+  width: 310px;
+  height: 32px;
+  font-size: 16px;
+  color: #1db954;
+  text-align: left;
+}
+
+.refreshbtn {
+  width: 120px;
+  height: 32px;
+  border-radius: 10px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+}
+
+.smallbtn {
+  width: 112px;
+  height: 26px;
+  font-size: 16px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.errline {
+  width: 430px;
+  height: 18px;
+  font-size: 14px;
+  color: #ff8a8a;
+  text-align: center;
+}
+
+.player {
+  width: 430px;
+  height: 376px;
+  flex-direction: column;
+  align-items: center;
+}
+
+.nowrow {
+  width: 430px;
+  height: 122px;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.art {
+  width: 116px;
+  height: 116px;
+  border-radius: 18px;
+  background-color: #1db954;
+  justify-content: center;
+  align-items: center;
+}
+
+.artlabel {
+  width: 100px;
+  height: 44px;
+  font-size: 34px;
+  color: #0b0b0b;
+  text-align: center;
+}
+
+.gap16 {
+  width: 16px;
+  height: 116px;
+}
+
+.meta {
+  width: 298px;
+  height: 116px;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.title {
+  width: 298px;
+  height: 62px;
+  font-size: 25px;
+  color: #ffffff;
+  text-align: left;
+}
+
+.artist {
+  width: 298px;
+  height: 32px;
+  font-size: 19px;
+  color: #b3b3b3;
+  text-align: left;
+}
+
+.device {
+  width: 298px;
+  height: 22px;
+  font-size: 15px;
+  color: #7a7a7a;
+  text-align: left;
+}
+
+.progresswrap {
+  width: 430px;
+  height: 54px;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.bar {
+  width: 400px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #2a2a2a;
+  flex-direction: row;
+  align-items: center;
+}
+
+.fill {
+  width: 0px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #1db954;
+}
+
+.timerow {
+  width: 400px;
+  height: 34px;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.time {
+  width: 100px;
+  height: 28px;
+  font-size: 17px;
+  color: #b3b3b3;
+  text-align: center;
+}
+
+.status {
+  width: 200px;
+  height: 28px;
+  font-size: 17px;
+  color: #1db954;
+  text-align: center;
+}
+
+.controls {
+  width: 430px;
+  height: 100px;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.spacer8 {
+  width: 8px;
+  height: 100px;
+}
+
+.sidebtn {
+  width: 108px;
+  height: 82px;
+  border-radius: 16px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+}
+
+.ctrllabel {
+  width: 100px;
+  height: 32px;
+  font-size: 21px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.gap18 {
+  width: 18px;
+  height: 100px;
+}
+
+.playbtn {
+  width: 146px;
+  height: 96px;
+  border-radius: 22px;
+  background-color: #1db954;
+  justify-content: center;
+  align-items: center;
+}
+
+.playlabel {
+  width: 136px;
+  height: 40px;
+  font-size: 28px;
+  color: #0b0b0b;
+  text-align: center;
+}
+
+.bottomrow {
+  width: 430px;
+  height: 46px;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.likebtn {
+  width: 430px;
+  height: 44px;
+  border-radius: 14px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+}
+
+.listsbtn {
+  width: 258px;
+  height: 44px;
+  border-radius: 14px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+}
+
+.gap12 {
+  width: 12px;
+  height: 44px;
+}
+
+.bottomlabel {
+  width: 240px;
+  height: 30px;
+  font-size: 20px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.hintline {
+  width: 430px;
+  height: 22px;
+  font-size: 15px;
+  color: #7a7a7a;
+  text-align: center;
+  margin-top: 4px;
+}
+
+.statepanel {
+  width: 430px;
+  height: 360px;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 24px;
+}
+
+.statetitle {
+  width: 420px;
+  height: 56px;
+  font-size: 30px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.statehint {
+  width: 420px;
+  height: 76px;
+  font-size: 20px;
+  color: #b3b3b3;
+  text-align: center;
+  margin-top: 8px;
+}
+
+.statebuttons {
+  width: 360px;
+  height: 52px;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 20px;
+}
+
+.statebtn {
+  width: 164px;
+  height: 48px;
+  border-radius: 14px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+}
+
+.statefoot {
+  width: 420px;
+  height: 30px;
+  font-size: 15px;
+  color: #ff8a8a;
+  text-align: center;
+  margin-top: 14px;
+}

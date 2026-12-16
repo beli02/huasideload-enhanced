@@ -89,5 +89,9 @@ struct PlatformSettingsView: View {
             Text(L("Sensitive services are off for each verified app until you allow them here. Unverified apps cannot be granted access. A changed certificate or a reinstalled app must be approved again.",
                    "Hassas hizmetler burada izin verene kadar her doğrulanmış uygulama için kapalıdır. Doğrulanmamış uygulamalara izin verilemez. Değişen sertifika veya yeniden kurulan uygulama tekrar onaylanmalıdır."))
         }
+
+        if let spotify = registry.service(id: "sp") as? SpotifyService {
+            SpotifySettingsView(service: spotify)
+        }
     }
 }

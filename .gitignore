@@ -25,3 +25,8 @@ node_modules/
 *.xcuserstate
 xcuserdata/
 .DS_Store
+
+# WatchPlayer local build/signing outputs (source is in watch-apps/watchplayer)
+watch-apps/watchplayer/build/
+watch-apps/watchplayer/signing/
+watch-apps/watchplayer/WatchPlayer.bin

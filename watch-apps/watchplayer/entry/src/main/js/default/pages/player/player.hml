@@ -1,0 +1,70 @@
+<div class="page">
+  <div class="topbar">
+    <text class="linktext" style="color: {{linkColor}};">{{linkText}}</text>
+    <div class="refreshbtn" onclick="doRefresh">
+      <text class="smallbtn">Refresh</text>
+    </div>
+  </div>
+
+  <text class="errline">{{err}}</text>
+
+  <div class="player" show="{{showPlayer}}">
+    <div class="nowrow">
+      <div class="art">
+        <text class="artlabel">SP</text>
+      </div>
+      <div class="gap16"></div>
+      <div class="meta">
+        <text class="title">{{title}}</text>
+        <text class="artist">{{artist}}</text>
+        <text class="device">{{deviceLine}}</text>
+      </div>
+    </div>
+
+    <div class="progresswrap">
+      <div class="bar">
+        <div class="fill" style="width: {{progressWidth}}px;"></div>
+      </div>
+      <div class="timerow">
+        <text class="time">{{elapsedText}}</text>
+        <text class="status" style="color: {{statusColor}};">{{statusText}}</text>
+        <text class="time">{{durationText}}</text>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="spacer8"></div>
+      <div class="sidebtn" onclick="doPrev">
+        <text class="ctrllabel" style="color: {{prevColor}};">Prev</text>
+      </div>
+      <div class="gap18"></div>
+      <div class="playbtn" style="background-color: {{playBg}};" onclick="doPlayPause">
+        <text class="playlabel" style="color: {{playFg}};">{{playLabel}}</text>
+      </div>
+      <div class="gap18"></div>
+      <div class="sidebtn" onclick="doNext">
+        <text class="ctrllabel" style="color: {{nextColor}};">Next</text>
+      </div>
+      <div class="spacer8"></div>
+    </div>
+
+    <div class="bottomrow">
+      <div class="likebtn" onclick="doLike">
+        <text class="bottomlabel" style="color: {{likeColor}};">{{likeLabel}}</text>
+      </div>
+    </div>
+
+    <text class="hintline">{{hintText}}</text>
+  </div>
+
+  <div class="statepanel" show="{{showState}}">
+    <text class="statetitle">{{stateTitle}}</text>
+    <text class="statehint">{{stateHint}}</text>
+    <div class="statebuttons">
+      <div class="statebtn" onclick="doRefresh">
+        <text class="smallbtn">Retry</text>
+      </div>
+    </div>
+    <text class="statefoot">{{err}}</text>
+  </div>
+</div>

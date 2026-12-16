@@ -1,0 +1,819 @@
+// Node automated tests for the watch-side bridge.js + companion.js.
+// Each test copies the real watch source into a fresh temporary ESM directory and
+// drives it with a fake Wear Engine messaging API — no watch or Bluetooth needed.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '../..');
+const commonDir = path.join(root, 'entry/src/main/js/default/common');
+
+let currentEngine = null;
+globalThis.requireModule = function () {
+    return currentEngine;
+};
+
+function copyWatchSources(files) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-companion-test-'));
+    fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
+    for (const name of files) {
+        fs.copyFileSync(path.join(commonDir, name), path.join(dir, name));
+    }
+    return dir;
+}
+
+async function loadBridge(engine) {
+    currentEngine = engine;
+    globalThis.requireModule = function () {
+        return currentEngine;
+    };
+    const dir = copyWatchSources(['bridge.js']);
+    const mod = await import(pathToFileURL(path.join(dir, 'bridge.js')).href);
+    return { bridge: mod.default, dir };
+}
+
+async function loadCompanion(engine) {
+    currentEngine = engine;
+    globalThis.requireModule = function () {
+        return currentEngine;
+    };
+    const dir = copyWatchSources(['bridge.js', 'companion.js']);
+    const mod = await import(pathToFileURL(path.join(dir, 'companion.js')).href);
+    return { companion: mod.default, dir };
+}
+
+async function loadSpotifyView() {
+    const dir = copyWatchSources(['spotifyView.js']);
+    const mod = await import(pathToFileURL(path.join(dir, 'spotifyView.js')).href);
+    return { view: mod.default, dir };
+}
+
+function makeEngine() {
+    const state = {
+        sent: [],
+        listener: null,
+        onSend: null,
+        deliver(obj) {
+            if (state.listener) {
+                state.listener({ message: JSON.stringify(obj) });
+            }
+        }
+    };
+    const engine = {
+        getWearEngineVersion(opts) {
+            if (opts && opts.complete) {
+                opts.complete('3.0.401');
+            }
+        },
+        setPackageName() {},
+        setFingerprint() {},
+        subscribeMsg(opts) {
+            state.listener = opts.success;
+        },
+        sendMsg(opts) {
+            let msg = null;
+            try {
+                msg = JSON.parse(opts.message);
+            } catch (e) {
+                // ignore malformed test frame
+            }
+            state.sent.push({ message: msg, raw: opts.message, at: Date.now() });
+            const action = state.onSend ? (state.onSend(msg, state, state.sent.length) || {}) : {};
+            if (action.fail) {
+                setTimeout(function () { if (opts.fail) opts.fail(); }, 0);
+                return;
+            }
+            setTimeout(function () { if (opts.success) opts.success(); }, 0);
+            if (action.respondWith) {
+                const response = Object.assign({
+                    v: 1,
+                    svc: msg ? msg.svc : 'echo',
+                    t: 'res',
+                    sid: msg ? msg.sid : '',
+                    id: msg ? msg.id : 0
+                }, action.respondWith);
+                setTimeout(function () { state.deliver(response); }, action.delay || 5);
+            }
+        }
+    };
+    return { engine, state };
+}
+
+function wait(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function waitFor(condition, timeoutMs = 1500, label = 'condition') {
+    const start = Date.now();
+    while (!condition()) {
+        if (Date.now() - start > timeoutMs) {
+            throw new Error('Timed out waiting for ' + label);
+        }
+        await wait(5);
+    }
+}
+
+function startCompanion(companion, timeoutMs = 3000) {
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+            if (!settled) {
+                settled = true;
+                reject(new Error('companion.start timed out'));
+            }
+        }, timeoutMs);
+        companion.start(problem => {
+            if (!problem && !settled) {
+                settled = true;
+                clearTimeout(timer);
+                resolve();
+            }
+        });
+    });
+}
+
+function frameOf(sent, index) {
+    return sent[index].message;
+}
+
+const tests = [];
+function test(name, fn) {
+    tests.push({ name, fn });
+}
+
+// ---------------------------------------------------------------------------
+
+test('bridge bounds its pre-start queue to 8', async () => {
+    const { engine, state } = makeEngine();
+    const { bridge, dir } = await loadBridge(engine);
+    try {
+        const results = [];
+        for (let i = 0; i < 9; i++) {
+            bridge.send({ t: 'hello', i }, ok => results.push(ok));
+        }
+        await wait(10);
+        assert.equal(state.sent.length, 0);
+        assert.deepEqual(results, [false], 'nine queued sends: only the ninth is rejected immediately');
+        await new Promise(resolve => bridge.start(problem => { if (!problem) resolve(); }));
+        await waitFor(() => state.sent.length === 8 && results.length === 9, 500, 'queued sends flushed');
+        assert.equal(state.sent.length, 8);
+        assert.deepEqual(results.slice(1).sort(), [true, true, true, true, true, true, true, true]);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('ping round trip, framing, counters and stale responses', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    try {
+        state.onSend = msg => ({ respondWith: { ok: 1, d: { m: msg.a.m, n: 123 } } });
+        await startCompanion(companion);
+        const sid = companion.openSession();
+        const result = await new Promise(resolve => {
+            companion.request('echo', 'ping', { m: 'hello watch' }, resolve, { budget: 4000 });
+        });
+        assert.equal(result.ok, 1);
+        assert.equal(result.e, '');
+        assert.equal(result.d.m, 'hello watch');
+        assert.equal(result.d.n, 123);
+        assert.equal(state.sent.length, 1);
+        const frame = frameOf(state.sent, 0);
+        assert.equal(frame.v, 1);
+        assert.equal(frame.svc, 'echo');
+        assert.equal(frame.t, 'req');
+        assert.equal(frame.sid, sid);
+        assert.equal(frame.op, 'ping');
+        assert.equal(frame.dl, 3000);
+        assert.equal(frame.cid, undefined);
+        assert.ok(companion.utf8Length(state.sent[0].raw) <= 1000);
+        const status = companion.status();
+        assert.equal(status.linked, true);
+        assert.equal(status.pending, 0);
+        assert.equal(status.queued, 0);
+        assert.ok(status.sent > 0 && status.received > 0);
+    } finally {
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('exact 1000-byte payload accepted; 1001 bytes and multibyte over-limit rejected locally', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    try {
+        state.onSend = msg => ({ respondWith: { ok: 1, d: { m: 'ok' } } });
+        await startCompanion(companion);
+        const sid = companion.openSession();
+        const base = JSON.stringify({ v: 1, svc: 'echo', t: 'req', sid, id: 1, dl: 5000, op: 'ping', a: { m: '' } });
+        const exactText = 'a'.repeat(1000 - base.length);
+        const result = await new Promise(resolve => {
+            companion.request('echo', 'ping', { m: exactText }, resolve);
+        });
+        assert.equal(result.ok, 1);
+        assert.equal(state.sent.length, 1);
+        assert.equal(companion.utf8Length(state.sent[0].raw), 1000);
+
+        const overResult = await new Promise(resolve => {
+            companion.request('echo', 'ping', { m: exactText + 'a' }, resolve);
+        });
+        assert.equal(overResult.e, 'too_big');
+        assert.equal(state.sent.length, 1, 'oversized request never reaches the bridge');
+
+        let big = '';
+        for (let i = 0; i < 400; i++) {
+            big += '\u20ac';
+        }
+        assert.equal(companion.utf8Length(big), 1200);
+        const multibyte = await new Promise(resolve => {
+            companion.request('echo', 'ping', { m: big }, resolve);
+        });
+        assert.equal(multibyte.e, 'too_big');
+        assert.equal(state.sent.length, 1);
+        assert.equal(companion.utf8Length('a\u20ac\ud83d\ude00'), 8);
+        assert.equal(companion.utf8Length('\ud800'), -1);
+    } finally {
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('incoming oversized/mismatched responses are rejected or ignored safely', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    try {
+        state.onSend = () => ({});
+        await startCompanion(companion);
+        const sid = companion.openSession();
+        let calls = 0;
+        let resolveResult;
+        const resultPromise = new Promise(resolve => { resolveResult = resolve; });
+        const id = companion.request('echo', 'ping', { m: 'x' }, res => {
+            calls += 1;
+            resolveResult(res);
+        }, { budget: 4000 });
+        await waitFor(() => state.sent.length === 1);
+        const sentId = frameOf(state.sent, 0).id;
+        assert.equal(id, sentId);
+        // Wrong id and wrong sid are ignored, including a late timeout-looking response.
+        state.deliver({ v: 1, svc: 'echo', t: 'res', sid, id: sentId + 1, ok: 1, d: { m: 'late' } });
+        state.deliver({ v: 1, svc: 'echo', t: 'res', sid: 'other', id: sentId, ok: 1, d: { m: 'wrong' } });
+        await wait(20);
+        assert.equal(calls, 0);
+        // Oversized response for the active id becomes too_big.
+        state.deliver({ v: 1, svc: 'echo', t: 'res', sid, id: sentId, ok: 1, d: { m: 'x'.repeat(1200) } });
+        const result = await resultPromise;
+        assert.equal(calls, 1);
+        assert.equal(result.e, 'too_big');
+    } finally {
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('command supersedes an in-flight read and is sent before queued reads', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    try {
+        state.onSend = () => ({}); // tests deliver responses manually
+        await startCompanion(companion);
+        companion.openSession();
+
+        const events = [];
+        companion.request('echo', 'read1', { i: 1 }, r => events.push(['read1', r.ok, r.e]), { budget: 4000 });
+        await waitFor(() => state.sent.length === 1);
+        assert.equal(frameOf(state.sent, 0).op, 'read1');
+
+        companion.request('echo', 'read2', { i: 2 }, r => events.push(['read2', r.ok, r.e]), { budget: 4000 });
+        await wait(15);
+        assert.equal(state.sent.length, 1, 'second read waits behind the in-flight one');
+
+        const cmdId = companion.command('echo', 'write', { v: 1 }, r => events.push(['cmd', r.ok, r.e]), { budget: 4000 });
+        assert.ok(cmdId);
+        await wait(15);
+        // read1 was canceled, command is in flight immediately, read2 stays queued.
+        assert.equal(state.sent.length, 2);
+        assert.equal(frameOf(state.sent, 1).op, 'write');
+        assert.ok(frameOf(state.sent, 1).cid, 'command carries a cid');
+        assert.deepEqual(events, [['read1', 0, 'canceled']]);
+
+        const cmdFrame = frameOf(state.sent, 1);
+        state.deliver({ v: 1, svc: 'echo', t: 'res', sid: cmdFrame.sid, id: cmdFrame.id, ok: 1, d: { done: 1 } });
+        await waitFor(() => state.sent.length === 3, 500, 'queued read2 sent after command reply');
+        assert.equal(frameOf(state.sent, 2).op, 'read2');
+        const read2Frame = frameOf(state.sent, 2);
+        state.deliver({ v: 1, svc: 'echo', t: 'res', sid: read2Frame.sid, id: read2Frame.id, ok: 1, d: { m: 'r2' } });
+        await waitFor(() => events.length === 3);
+        assert.deepEqual(events[1], ['cmd', 1, '']);
+        assert.deepEqual(events[2], ['read2', 1, '']);
+        assert.equal(companion.status().pending, 0);
+        assert.equal(companion.status().queued, 0);
+    } finally {
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('bounded queue returns busy, prioritizes commands and evicts lower-priority queued reads', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    try {
+        state.onSend = () => ({});
+        await startCompanion(companion);
+        companion.openSession();
+
+        const events = [];
+        // active command blocks the transport while we inspect the queue ordering
+        companion.command('echo', 'hold', {}, r => events.push(['hold', r.ok]), { budget: 4000 });
+        await waitFor(() => state.sent.length === 1);
+        companion.request('echo', 'readA', {}, r => events.push(['readA', r.ok, r.e]), { budget: 4000, priority: 1 });
+        companion.request('echo', 'pollB', {}, r => events.push(['pollB', r.ok, r.e]), { budget: 4000, priority: 0 });
+        companion.command('echo', 'cmd2', {}, r => events.push(['cmd2', r.ok]), { budget: 4000 });
+        // 1 active + 3 queued = full; a new read gets busy and is not queued.
+        const busy = await new Promise(resolve => {
+            companion.request('echo', 'readC', {}, resolve, { budget: 4000 });
+        });
+        assert.equal(busy.e, 'busy');
+        // A new command evicts the lowest-priority queued entry (pollB).
+        companion.command('echo', 'cmd3', {}, r => events.push(['cmd3', r.ok]), { budget: 4000 });
+        await waitFor(() => events.some(e => e[0] === 'pollB' && e[2] === 'canceled'));
+
+        const holdFrame = frameOf(state.sent, 0);
+        state.deliver({ v: 1, svc: 'echo', t: 'res', sid: holdFrame.sid, id: holdFrame.id, ok: 1, d: {} });
+        await waitFor(() => state.sent.length === 2, 500, 'queued cmd2 sent next');
+        assert.equal(frameOf(state.sent, 1).op, 'cmd2');
+        const cmd2Frame = frameOf(state.sent, 1);
+        state.deliver({ v: 1, svc: 'echo', t: 'res', sid: cmd2Frame.sid, id: cmd2Frame.id, ok: 1, d: {} });
+        await waitFor(() => state.sent.length === 3, 500, 'cmd3 sent before reads');
+        assert.equal(frameOf(state.sent, 2).op, 'cmd3');
+        const cmd3Frame = frameOf(state.sent, 2);
+        state.deliver({ v: 1, svc: 'echo', t: 'res', sid: cmd3Frame.sid, id: cmd3Frame.id, ok: 1, d: {} });
+        await waitFor(() => state.sent.length === 4, 500, 'readA sent last');
+        assert.equal(frameOf(state.sent, 3).op, 'readA');
+        const readAFrame = frameOf(state.sent, 3);
+        state.deliver({ v: 1, svc: 'echo', t: 'res', sid: readAFrame.sid, id: readAFrame.id, ok: 1, d: {} });
+        await waitFor(() => events.length === 5);
+        assert.deepEqual(events.filter(e => e[0] === 'readA')[0], ['readA', 1, '']);
+        assert.deepEqual(events.filter(e => e[0] === 'cmd2')[0], ['cmd2', 1]);
+        assert.deepEqual(events.filter(e => e[0] === 'cmd3')[0], ['cmd3', 1]);
+    } finally {
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('cancel() cancels active/queued requests once and ignores late replies', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    try {
+        state.onSend = () => ({});
+        await startCompanion(companion);
+        companion.openSession();
+        const activeEvents = [];
+        let queuedEvents = [];
+        const id1 = companion.request('echo', 'read', { i: 1 }, r => activeEvents.push(r), { budget: 4000 });
+        await waitFor(() => state.sent.length === 1);
+        const id2 = companion.request('echo', 'read', { i: 2 }, r => queuedEvents.push(r), { budget: 4000 });
+        assert.equal(companion.cancel(id2), true);
+        assert.equal(queuedEvents.length, 1);
+        assert.equal(queuedEvents[0].e, 'canceled');
+        assert.equal(companion.cancel(id1), true);
+        assert.equal(activeEvents.length, 1);
+        assert.equal(activeEvents[0].e, 'canceled');
+        assert.equal(companion.cancel(999999), false);
+        const stale = frameOf(state.sent, 0);
+        state.deliver({ v: 1, svc: 'echo', t: 'res', sid: stale.sid, id: stale.id, ok: 1, d: { m: 'late' } });
+        await wait(20);
+        assert.equal(activeEvents.length, 1);
+        assert.equal(state.sent.length, 1, 'no queued request was started after cancel');
+
+        state.onSend = msg => ({ respondWith: { ok: 1, d: { m: msg.a.m } } });
+        const next = await new Promise(resolve => companion.request('echo', 'ping', { m: 'after' }, resolve, { budget: 4000 }));
+        assert.equal(next.ok, 1);
+        assert.equal(next.d.m, 'after');
+    } finally {
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('failed sends retry once with backoff (same cid) then fail boundedly', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    try {
+        let failuresLeft = 1;
+        state.onSend = (msg, st, count) => {
+            if (failuresLeft > 0) {
+                failuresLeft -= 1;
+                return { fail: true };
+            }
+            return { respondWith: { ok: 1, d: { m: 'recovered' } } };
+        };
+        await startCompanion(companion);
+        companion.openSession();
+
+        const result = await new Promise(resolve => {
+            companion.command('echo', 'mutate', { v: 1 }, resolve, { budget: 4000 });
+        });
+        assert.equal(result.ok, 1);
+        assert.equal(result.d.m, 'recovered');
+        assert.equal(state.sent.length, 2, 'one retry attempted');
+        assert.equal(frameOf(state.sent, 0).cid, frameOf(state.sent, 1).cid, 'retry reuses the same command id');
+        assert.notEqual(frameOf(state.sent, 0).id, frameOf(state.sent, 1).id, 'retry uses a fresh wire request id');
+        const gap = state.sent[1].at - state.sent[0].at;
+        assert.ok(gap >= 200, 'retry waited for backoff, gap=' + gap);
+
+        state.onSend = () => ({ fail: true });
+        const startCount = state.sent.length;
+        const failed = await new Promise(resolve => {
+            companion.request('echo', 'read', {}, resolve, { budget: 4000 });
+        });
+        assert.equal(failed.e, 'send');
+        assert.equal(state.sent.length, startCount + 2, 'at most one retry even when sends keep failing');
+        assert.equal(companion.status().linked, false);
+    } finally {
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('local timeout fires once, late response is ignored, next request recovers', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    try {
+        state.onSend = () => ({});
+        await startCompanion(companion);
+        companion.openSession();
+        let calls = 0;
+        let firstResult = null;
+        const started = Date.now();
+        const result = await new Promise(resolve => {
+            companion.request('echo', 'slow', { ms: 3000 }, r => {
+                calls += 1;
+                firstResult = r;
+                resolve(r);
+            }, { budget: 2000 });
+        });
+        const elapsed = Date.now() - started;
+        assert.equal(result.e, 'timeout');
+        assert.ok(elapsed >= 1900 && elapsed < 2600, 'timeout near budget: ' + elapsed);
+        assert.equal(companion.status().linked, false);
+        const sentFrame = frameOf(state.sent, 0);
+        // Late response for the timed-out request is ignored.
+        state.deliver({ v: 1, svc: 'echo', t: 'res', sid: sentFrame.sid, id: sentFrame.id, ok: 1, d: { m: 'late' } });
+        await wait(20);
+        assert.equal(calls, 1, 'late response does not fire the callback again');
+        assert.equal(firstResult.e, 'timeout');
+
+        state.onSend = msg => ({ respondWith: { ok: 1, d: { m: msg.a.m } } });
+        const next = await new Promise(resolve => companion.request('echo', 'ping', { m: 'again' }, resolve, { budget: 2000 }));
+        assert.equal(next.ok, 1);
+        assert.equal(next.d.m, 'again');
+        assert.equal(companion.status().linked, true);
+    } finally {
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('queued request expires on its own deadline while active request is still running', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    try {
+        state.onSend = () => ({});
+        await startCompanion(companion);
+        companion.openSession();
+        let activeResult = null;
+        const active = companion.request('echo', 'hold', {}, r => { activeResult = r; }, { budget: 4000 });
+        await waitFor(() => state.sent.length === 1);
+        const queued = await new Promise(resolve => {
+            companion.request('echo', 'queued', {}, resolve, { budget: 2000 });
+        });
+        assert.equal(queued.e, 'timeout');
+        assert.equal(activeResult, null, 'active request is still pending');
+        assert.equal(state.sent.length, 1, 'expired queued request was never sent');
+        const frame = frameOf(state.sent, 0);
+        state.deliver({ v: 1, svc: 'echo', t: 'res', sid: frame.sid, id: frame.id, ok: 1, d: {} });
+        await waitFor(() => activeResult !== null, 500, 'active completion');
+        assert.equal(activeResult.ok, 1);
+        assert.equal(companion.cancel(active), false, 'completed request is no longer cancelable');
+    } finally {
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('hide/show cancels pending work, stops poll timers and rotates the page session', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    try {
+        state.onSend = () => ({});
+        await startCompanion(companion);
+        const oldSid = companion.openSession();
+        const events = [];
+        companion.request('echo', 'read', {}, r => events.push(['read', r.e]), { budget: 4000 });
+        companion.request('echo', 'queued', {}, r => events.push(['queued', r.e]), { budget: 4000 });
+        await waitFor(() => state.sent.length === 1);
+        let polled = false;
+        companion.pollAfter(1000, () => { polled = true; });
+        companion.onHide();
+        assert.equal(events.length, 2);
+        assert.equal(events[0][1], 'canceled');
+        assert.equal(events[1][1], 'canceled');
+        assert.equal(companion.status().pending, 0);
+        assert.equal(companion.status().queued, 0);
+        const hiddenSid = companion.status().sid;
+        assert.notEqual(hiddenSid, oldSid, 'hide invalidates the old page session');
+
+        await wait(1100);
+        assert.equal(polled, false);
+        assert.equal(state.sent.length, 1, 'no requests are sent while hidden');
+        // A late response for the old session is ignored.
+        const firstFrame = frameOf(state.sent, 0);
+        state.deliver({ v: 1, svc: 'echo', t: 'res', sid: oldSid, id: firstFrame.id, ok: 1, d: {} });
+
+        companion.onShow();
+        const newSid = companion.status().sid;
+        assert.equal(newSid, hiddenSid, 'onShow resumes with the fresh page session');
+        state.onSend = msg => ({ respondWith: { ok: 1, d: { m: msg.a.m } } });
+        const result = await new Promise(resolve => {
+            companion.request('echo', 'ping', { m: 'shown' }, resolve, { budget: 4000 });
+        });
+        assert.equal(result.ok, 1);
+        assert.equal(state.sent.length, 2);
+        assert.equal(frameOf(state.sent, 1).sid, newSid);
+    } finally {
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('adaptive pollAfter schedules one poll only when visible, linked and idle', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    try {
+        state.onSend = msg => ({ respondWith: { ok: 1, d: { m: 'pong' } } });
+        await startCompanion(companion);
+        companion.openSession();
+        let polls = 0;
+        companion.pollAfter(1000, () => { polls += 1; });
+        await wait(600);
+        assert.equal(polls, 0);
+        await wait(600);
+        assert.equal(polls, 1);
+        // nx=0 clears any scheduled poll; pollAfter is clamped to at least 1000 ms.
+        companion.pollAfter(0, () => { polls += 1; });
+        await wait(1100);
+        assert.equal(polls, 1);
+        companion.pollAfter(100, () => { polls += 1; });
+        await wait(600);
+        assert.equal(polls, 1, 'delay below minimum is clamped, not fired early');
+        await wait(600);
+        assert.equal(polls, 2);
+        // A pending/queued request suppresses polling.
+        state.onSend = () => ({});
+        companion.request('echo', 'hold', {}, () => {}, { budget: 4000 });
+        await waitFor(() => state.sent.length === 1);
+        companion.pollAfter(1000, () => { polls += 1; });
+        await wait(1100);
+        assert.equal(polls, 2);
+    } finally {
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('bridge start failure resets and retries with bounded backoff, link status updates', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    try {
+        let first = true;
+        globalThis.requireModule = function () {
+            if (first) {
+                first = false;
+                return null; // no messaging API: fatal start failure
+            }
+            return engine;
+        };
+        const statuses = [];
+        companion.onStatus(linked => statuses.push(linked));
+        const reports = [];
+        const startedAt = Date.now();
+        await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('retry did not recover')), 3000);
+            companion.start(problem => {
+                reports.push(problem);
+                if (!problem) {
+                    clearTimeout(timer);
+                    resolve();
+                }
+            });
+        });
+        const elapsed = Date.now() - startedAt;
+        assert.ok(reports.includes('no messaging API'), 'initial failure reported');
+        assert.ok(elapsed >= 650, 'retry used backoff before second attempt: ' + elapsed);
+        assert.equal(companion.status().linked, true);
+        assert.ok(statuses.includes(true));
+        companion.openSession();
+        state.onSend = msg => ({ respondWith: { ok: 1, d: { m: msg.a.m } } });
+        const result = await new Promise(resolve => companion.request('echo', 'ping', { m: 'retry' }, resolve));
+        assert.equal(result.ok, 1);
+        assert.equal(result.d.m, 'retry');
+    } finally {
+        globalThis.requireModule = function () {
+            return currentEngine;
+        };
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Spotify view logic + simulated WatchPlayer flow (no device)
+
+test('Spotify view maps snapshots, disallows, states and local progress interpolation', async () => {
+    const { view, dir } = await loadSpotifyView();
+    try {
+        assert.equal(view.formatTime(0), '0:00');
+        assert.equal(view.formatTime(65_000), '1:05');
+        assert.equal(view.formatTime(3_665_000), '1:01:05');
+        assert.equal(view.truncateText('abcdefghij', 6), 'abc...');
+        // Does not split a surrogate pair.
+        const emoji = 'ab\ud83d\ude00cdef';
+        const cut = view.truncateText(emoji, 5);
+        assert.ok(!/[\ud800-\udbff]$/.test(cut), 'must not end with a high surrogate');
+
+        const snapshot = {
+            p: 1, ti: 'Song title', ar: 'Artist A, Artist B', du: 213_000, po: 42_000,
+            vo: 55, dv: 'iPhone', xp: 1, av: 1, no: 0, ad: 0, lk: 1, x: 4, st: 0, nx: 10_000
+        };
+        const ready = view.snapshotView(snapshot, 1_000_000);
+        assert.equal(ready.mode, 'ready');
+        assert.equal(ready.showPlayer, true);
+        assert.equal(ready.playing, true);
+        assert.equal(ready.playLabel, 'Pause');
+        assert.equal(ready.playDisabled, false);
+        assert.equal(ready.nextDisabled, true);
+        assert.equal(ready.prevDisabled, false);
+        assert.equal(ready.likeLabel, 'Liked');
+        assert.equal(ready.likeOn, 0);
+        assert.equal(ready.elapsedText, '0:42');
+        assert.equal(ready.durationText, '3:33');
+
+        const paused = view.snapshotView(Object.assign({}, snapshot, { p: 0, x: 2 }), 1_000_000);
+        assert.equal(paused.playLabel, 'Play');
+        assert.equal(paused.playDisabled, true);
+        assert.equal(paused.statusText, 'Paused');
+        assertEqualsNumber(view.interpolate(paused, 1_100_000).elapsedMs, 42_000);
+        // Local interpolation advances while playing and clamps at duration.
+        assertEqualsNumber(view.interpolate(ready, 1_005_000).elapsedMs, 47_000);
+        assertEqualsNumber(view.interpolate(ready, 1_500_000).elapsedMs, 213_000);
+        assertEqualsNumber(view.interpolate(ready, 1_500_000).progressWidth, view.PROGRESS_WIDTH);
+
+        const stale = view.snapshotView(Object.assign({}, snapshot, { st: 1, nx: 5_000 }), 1_000_000);
+        assert.equal(stale.statusText, 'Stale');
+        assert.equal(stale.hintText, 'Stale · retrying');
+
+        const noDevice = view.snapshotView({ p: 0, ti: '', ar: '', du: 0, po: 0, vo: -1, dv: '', xp: 0, av: 0, no: 1, ad: 0, lk: -1, x: 0, st: 0, nx: 0 }, 1_000);
+        assert.equal(noDevice.mode, 'nodevice');
+        assert.equal(noDevice.stateTitle, 'No active device');
+        const ad = view.snapshotView({ p: 1, av: 1, no: 1, ad: 1, nx: 0 }, 1_000);
+        assert.equal(ad.mode, 'ad');
+        assert.equal(ad.stateTitle, 'Advertisement');
+        const empty = view.snapshotView({ p: 0, av: 1, no: 1, ad: 0, nx: 0 }, 1_000);
+        assert.equal(empty.mode, 'empty');
+        assert.equal(empty.stateTitle, 'Nothing playing');
+
+        assert.equal(view.errorView('auth').stateTitle, 'Not signed in');
+        assert.equal(view.errorView('reauth').stateTitle, 'Sign in again');
+        assert.equal(view.errorView('denied').stateTitle, 'Not allowed');
+        assert.equal(view.errorView('unverified').stateTitle, 'Verify app');
+        assert.equal(view.errorView('disabled').stateTitle, 'Spotify is off');
+        assert.equal(view.errorView('premium').stateTitle, 'Premium needed');
+        assert.equal(view.errorView('quota').stateTitle, 'Spotify limit');
+        assert.equal(view.errorView('rate').mode, 'error');
+        assert.equal(view.errorView('timeout').mode, 'offline');
+        assert.equal(view.errorView('send').mode, 'offline');
+        assert.equal(view.errorView('net').mode, 'offline');
+        assert.equal(view.errorView('api').stateTitle, 'Spotify error');
+        assert.equal(view.trackLabel('Very long track name for the watch', 'Artist'), 'Very long track name for ... - Artist');
+        assert.equal(view.pageHasMore({ mr: 1 }), true);
+        assert.equal(view.pageItems({ it: [1, 2, 3, 4, 5, 6, 7, 8, 9] }).length, 8);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('Spotify watch flow: enter, adaptive poll schedule, command cid, error and playlist mapping', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    const { view: viewLib, dir: viewDir } = await loadSpotifyView();
+    try {
+        state.onSend = msg => ({ respondWith: { ok: 1, d: { m: msg.a.m } } });
+        await startCompanion(companion);
+        companion.openSession();
+
+        // Immediate enter returns a snapshot with nx=1000.
+        const snapshot = {
+            p: 1, ti: 'Song', ar: 'Artist', du: 200_000, po: 10_000, vo: 50,
+            dv: 'iPhone', xp: 1, av: 1, no: 0, ad: 0, lk: 0, x: 0, st: 0, nx: 1000
+        };
+        state.onSend = msg => {
+            if (msg.svc === 'sp' && msg.op === 'enter') {
+                return { respondWith: { ok: 1, d: snapshot } };
+            }
+            if (msg.svc === 'sp' && msg.op === 'poll') {
+                return { respondWith: { ok: 1, d: Object.assign({}, snapshot, { po: 11_000, nx: 0 }) } };
+            }
+            if (msg.svc === 'sp' && msg.op === 'pause') {
+                return { respondWith: { ok: 1, d: Object.assign({}, snapshot, { p: 0, nx: 0 }) } };
+            }
+            if (msg.svc === 'sp' && msg.op === 'auth') {
+                return { respondWith: { ok: 0, e: 'auth' } };
+            }
+            if (msg.svc === 'sp' && msg.op === 'pls') {
+                return { respondWith: { ok: 1, d: { it: [{ i: 'pl1', n: 'Road Trip' }, { i: 'pl2', n: 'Focus' }], mr: 1, off: 0 } } };
+            }
+            return { respondWith: { ok: 1, d: {} } };
+        };
+
+        const entered = await new Promise(resolve => companion.request('sp', 'enter', {}, resolve, { budget: 6000 }));
+        assert.equal(entered.ok, 1);
+        const enterFrame = frameOf(state.sent, 0);
+        assert.equal(enterFrame.svc, 'sp');
+        assert.equal(enterFrame.op, 'enter');
+        assert.equal(enterFrame.dl, 5000);
+        assert.equal(enterFrame.cid, undefined);
+        const enteredView = viewLib.snapshotView(entered.d, 1000);
+        assert.equal(enteredView.mode, 'ready');
+        assert.equal(enteredView.playing, true);
+
+        // Poll only when scheduled from nx; the poll response nx=0 stops further polling.
+        let polled = false;
+        companion.pollAfter(enteredView.nx, () => {
+            polled = true;
+            companion.request('sp', 'poll', {}, () => {}, { budget: 6000, priority: 0 });
+        });
+        await waitFor(() => polled && state.sent.length === 2, 1500, 'adaptive poll');
+        const pollFrame = frameOf(state.sent, 1);
+        assert.equal(pollFrame.op, 'poll');
+        assert.equal(pollFrame.dl, 5000);
+        await wait(1100);
+        assert.equal(state.sent.length, 2, 'nx=0 must stop automatic polling');
+
+        // Mutating command carries cid and keeps budget dl=7000.
+        const pausing = await new Promise(resolve => companion.command('sp', 'pause', {}, resolve, { budget: 8000 }));
+        assert.equal(pausing.ok, 1);
+        const pauseFrame = frameOf(state.sent, 2);
+        assert.equal(pauseFrame.op, 'pause');
+        assert.equal(pauseFrame.dl, 7000);
+        assert.ok(pauseFrame.cid, 'mutating command has cid');
+        assert.equal(pausing.d.p, 0);
+
+        // Unauthorized error maps to the watch state panel.
+        const authErr = await new Promise(resolve => companion.request('sp', 'auth', {}, resolve, { budget: 6000 }));
+        assert.equal(authErr.ok, 0);
+        assert.equal(authErr.e, 'auth');
+        assert.equal(viewLib.errorView(authErr.e).stateTitle, 'Not signed in');
+
+        // Playlist page mapping uses bounded items and paging flag.
+        const pls = await new Promise(resolve => companion.request('sp', 'pls', { off: 0 }, resolve, { budget: 6000 }));
+        assert.equal(pls.ok, 1);
+        const rows = viewLib.pageItems(pls.d);
+        assert.equal(rows.length, 2);
+        assert.equal(rows[0].n, 'Road Trip');
+        assert.equal(viewLib.pageHasMore(pls.d), true);
+    } finally {
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(viewDir, { recursive: true, force: true });
+    }
+});
+
+function assertEqualsNumber(actual, expected) {
+    assert.ok(Math.abs(actual - expected) < 0.001, actual + ' !== ' + expected);
+}
+
+// ---------------------------------------------------------------------------
+
+let failed = 0;
+let passed = 0;
+for (const item of tests) {
+    const started = Date.now();
+    try {
+        await item.fn();
+        passed += 1;
+        console.log('PASS ' + item.name + ' (' + (Date.now() - started) + ' ms)');
+    } catch (error) {
+        failed += 1;
+        console.error('FAIL ' + item.name);
+        console.error(error && error.stack ? error.stack : error);
+    }
+}
+console.log('\nWatch SDK tests: ' + passed + ' passed, ' + failed + ' failed');
+if (failed > 0) {
+    process.exitCode = 1;
+}

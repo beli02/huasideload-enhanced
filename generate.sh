@@ -11,6 +11,8 @@ else
 fi
 export HUASIDELOAD_TEAM_ID="${HUASIDELOAD_TEAM_ID:-}"
 export HUASIDELOAD_BUNDLE_ID="${HUASIDELOAD_BUNDLE_ID:-com.example.huasideload}"
+# Public Spotify Client ID (Authorization Code + PKCE; no client secret). Leave empty until the Spotify app is created.
+export SPOTIFY_CLIENT_ID="${SPOTIFY_CLIENT_ID:-}"
 mkdir -p WatchApps
 xcodegen generate
 echo "Done: HuaSideload.xcodeproj (bundle ID $HUASIDELOAD_BUNDLE_ID)"

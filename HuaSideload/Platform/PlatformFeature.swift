@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import Combine
 
 // Minimal bridge from a CompanionService to the existing WatchFeatureHost (log only for now).
 @MainActor
@@ -23,7 +24,10 @@ final class PlatformFeature: WatchFeature {
     private var serviceHost: PlatformServiceHost?
     let registry: ServiceRegistry
     let router: ServiceRouter
+    let spotifyService: SpotifyService
+    private let spotifyAuth: SpotifyAuthManager
     private let identityVerifier: InstalledAppIdentityVerifier
+    private var cancellables = Set<AnyCancellable>()
 
     // Generic: handles only messages that carry a "svc" field; legacy hello is left to HelloFeature.
     var watchPackages: [String] { [] }
@@ -32,7 +36,13 @@ final class PlatformFeature: WatchFeature {
         let installed = Self.currentInstalledFingerprints()
         let packages = Set(installed.keys)
         let verifier = InstalledAppIdentityVerifier(installed: installed)
-        let registry = ServiceRegistry(services: [EchoService()])
+        let spotifyConfig = SpotifyConfig.fromBundle()
+        let tokenStore = SpotifyTokenStore()
+        let authManager = SpotifyAuthManager(config: spotifyConfig,
+                                             store: tokenStore,
+                                             webAuth: SpotifyWebSessionAuthenticator())
+        let spotify = SpotifyService(config: spotifyConfig, auth: authManager)
+        let registry = ServiceRegistry(services: [EchoService(), spotify])
         let router = ServiceRouter(
             registry: registry,
             permissions: PermissionStore(),
@@ -41,6 +51,8 @@ final class PlatformFeature: WatchFeature {
         )
         self.registry = registry
         self.router = router
+        self.spotifyService = spotify
+        self.spotifyAuth = authManager
         self.identityVerifier = verifier
     }
 
@@ -68,6 +80,12 @@ final class PlatformFeature: WatchFeature {
         for service in registry.services {
             service.attach(host: adapter, registry: registry)
         }
+        // Auth state changes update the status text in the existing Companion services section.
+        spotifyAuth.objectWillChange
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.registry.notifyChanged() }
+            }
+            .store(in: &cancellables)
     }
 
     func watchAppsChanged() {

@@ -17,7 +17,10 @@ let package = Package(
                       "Platform/PlatformTypes.swift", "Platform/PlatformIdentity.swift", "Platform/PermissionStore.swift",
                       "Platform/BackoffPolicy.swift",
                       "Platform/ServiceRegistry.swift", "Platform/ProtocolCodec.swift", "Platform/ServiceRouter.swift",
-                      "Platform/AdaptivePollPolicy.swift", "Services/Echo/EchoService.swift"]
+                      "Platform/AdaptivePollPolicy.swift", "Services/Echo/EchoService.swift",
+                      "Services/Spotify/SpotifyConfig.swift", "Services/Spotify/SpotifyModels.swift",
+                      "Services/Spotify/SpotifyTokenStore.swift", "Services/Spotify/SpotifyAPIClient.swift",
+                      "Services/Spotify/SpotifyAuthManager.swift", "Services/Spotify/SpotifyService.swift"]
         ),
         .testTarget(
             name: "HuaSideloadParsingTests",
