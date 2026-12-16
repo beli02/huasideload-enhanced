@@ -107,3 +107,22 @@ Short, dated architectural/product decisions. The full reasoning lives in
   now starts with the existing `com.vesstra.watchplayer` project and signing
   material; no second disposable watch app will be created for testing
   (deferred per user scope adjustment).
+
+## 2026-12-16 — C5 scope and signing decision
+
+- **D-015 — Reuse WatchPlayer for C5; physical multi-app verification deferred.**
+  Per the user's C5/C6 scope adjustment, the existing
+  `com.vesstra.watchplayer` Lite Wearable project is the only physical watch
+  app for Phase 3A/3B. A second disposable app will **not** be created;
+  multi-app routing/permission tests will be automated in C6 and physical
+  multi-app verification deferred until the first useful second watch app
+  (after Spotify). C5's installable artifact remains a signed
+  `WatchPlayer.bin`.
+- **D-016 — Signing needs the AGC debug certificate chain.**
+  The local `p12` + signed profile are sufficient for the tool, except
+  `hap-sign-tool` insists the `-appCertFile` be a 3-cert chain whose
+  intermediate (`Huawei CBG Developer Relations CA G2 DRE`) is not published on
+  the public CBG PKI portal and is not present locally. C5 is blocked on the
+  user downloading `WatchPlayerDebugCert` from AGC as `signing/watchplayer.cer`
+  (or letting DevEco configure signing once). The chain must not be replaced
+  with a self-signed or OpenHarmony certificate.
