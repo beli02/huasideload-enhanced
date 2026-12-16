@@ -11,9 +11,11 @@ actually happened.
 - **Checkpoint 2 (Phase 1B): companion platform — complete** (see below).
 - **Checkpoint 3 (Phase 1C): Signulous-compatible unsigned IPA — complete**
   (artifact delivered; user installation is Phase 2/C4).
-- Next: **Checkpoint 4 (Phase 2)** — install the IPA over the existing app and
-  verify existing functionality/pairing/UI on the physical iPhone.
-- No watch-side work and no Spotify work has started.
+- **Checkpoint 4 (Phase 2): physical iPhone deployment — PASSED on device**
+  (see below; user-verified on iPhone + Huawei Watch Fit 4).
+- Next: **Checkpoint 5 (Phase 3A)** — watch communication library, minimal
+  WatchPlayer diagnostic UI, signed `.bin`, physical communication testing.
+- No Spotify work has started.
 
 ## Checkpoint 1 — discovery and baseline
 
@@ -316,3 +318,39 @@ xcodebuild -project HuaSideload.xcodeproj -scheme HuaSideload \
 All three Phase 1 checkpoints (C1 baseline, C2 platform, C3 IPA) are complete.
 Stop here as instructed: **no `companion.js`, no watch app changes, no Spotify
 integration** have started.
+
+## Checkpoint 4 — physical iPhone deployment (PASSED)
+
+Date: 2026-12-16. User-verified on the physical iPhone (`Dimitar's iPhone`,
+iPhone 17) + Huawei Watch Fit 4; test report supplied by the user.
+
+- **Install:** the unsigned Phase 1 platform IPA was signed via Signulous and
+  installed **over the existing HuaSideload** (`com.example.huasideload` 1.5.3
+  build 14) without deleting the app. Installation succeeded.
+- **Force-close / reopen:** force-closing and reopening HuaSideload results in
+  instant reconnection.
+- **Background Bluetooth:** Bluetooth remains connected while the app is
+  backgrounded.
+- **Notifications:** continue working.
+- **Health data:** previous health data is preserved.
+- **Companion UI:** **Companion services** and **App permissions** sections are
+  visible in the Features tab.
+- **Echo diagnostics:** **Echo (diagnostics)** is enabled.
+
+Result: **C4 passed.** No deployment regressions were reported. The original
+working app data/health data survived the over-install and the additive
+platform section did not redesign the existing screens. Physical watch
+communication was not part of C4 and had not yet been tested at this point.
+Rollback baseline remains available at
+`build/HuaSideload-1.5.3-baseline-unsigned.ipa`.
+
+### C4 test log
+
+| Date | Checkpoint | Check | Result |
+|---|---|---|---|
+| 2026-12-16 | C4 | Signulous unsigned platform IPA over-install on physical iPhone | Pass — installed over existing app |
+| 2026-12-16 | C4 | Force-close + reopen → instant reconnection | Pass |
+| 2026-12-16 | C4 | Bluetooth stays connected while backgrounded | Pass |
+| 2026-12-16 | C4 | Notifications continue | Pass |
+| 2026-12-16 | C4 | Previous health data preserved | Pass |
+| 2026-12-16 | C4 | Companion services + App permissions sections visible; Echo enabled | Pass |

@@ -95,3 +95,15 @@ Short, dated architectural/product decisions. The full reasoning lives in
   rollback IPA and the user's original IPA remain untouched. Physical install
   verification belongs to C4/Phase 2; `companion.js` and watch changes stay out
   of scope until Phase 3.
+
+## 2026-12-16 — C4 physical deployment decision
+
+- **D-014 — Over-install accepted on device; proceed to Phase 3.**
+  The user verified on the physical iPhone + Huawei Watch Fit 4 that the
+  Signulous-signed Phase 1 IPA installed over the existing app; force-close and
+  reopen reconnects instantly, Bluetooth stays connected in the background,
+  notifications and prior health data are preserved, and the Companion
+  services/App permissions sections show Echo enabled. C4 is passed. Phase 3
+  now starts with the existing `com.vesstra.watchplayer` project and signing
+  material; no second disposable watch app will be created for testing
+  (deferred per user scope adjustment).
