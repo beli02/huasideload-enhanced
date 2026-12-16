@@ -20,8 +20,11 @@ actually happened.
   rebuilt/signed; see below).
 - **Checkpoint 7 (C6): verified identity, per-app permissions, service
   isolation and multi-app routing — complete in code and automated tests;
-  ready for validation** (physical multi-app test deferred until a second
-  useful watch app exists; see below).
+  physical validation PASSED on device** (updated signed HuaSideload IPA +
+  WatchPlayer 1.0.3 installed; communication works unlocked and locked;
+  App permissions shows `com.vesstra.watchplayer` Verified certificate;
+  see below). Physical multi-app routing remains deferred until a second
+  useful watch app exists.
 - No Spotify work has started.
 
 ## Checkpoint 1 — discovery and baseline
@@ -592,7 +595,7 @@ hardware scenarios are listed separately below.
 
 ## Checkpoint 7 — C6 verified identity, permissions, isolation and multi-app routing
 
-Date: 2026-12-16. Status: **complete in code and automated tests; ready for
+Date: 2026-12-16. Status: **complete in code, automated tests and physical
 validation**. Physical multi-app testing is deferred per the agreed scope until
 a second useful watch app exists.
 
@@ -659,6 +662,31 @@ a second useful watch app exists.
     on the physical devices.
 - No Spotify implementation has started.
 
+### C6 physical validation (PASSED — 2026-12-16)
+
+User-verified on the physical **Huawei Watch Fit 4** + paired **iPhone** with
+the updated C6 signed HuaSideload IPA and the signed **WatchPlayer 1.0.3** bin:
+
+- The updated HuaSideload IPA installed successfully over the existing app and
+  the WatchPlayer 1.0.3 watch app installed successfully.
+- Communication works with the iPhone both **unlocked** and **locked**.
+- Features → App permissions shows **`com.vesstra.watchplayer` — Verified
+  certificate**.
+
+**Still unverified on hardware (preserved, not implied by the above):**
+
+- Real Fit 4/Wear Engine source fingerprint TLV `0x05` population/format on
+  incoming P2P data messages (the settings Verified certificate is derived from
+  the installed `.bin`; a per-app service request still requires the incoming
+  claimed fingerprint to verify, and the first physical per-app test will be
+  Spotify).
+- Two physical watch apps sharing one companion and independent per-app grants
+  (deferred until a second useful watch app exists).
+- Bluetooth off/on automatic reconnect and queued-request recovery; force-quit
+  phone app recovery; 20× page enter/exit and long-run heap/memory stability on
+  the Fit 4; iOS background wake timing/network during suspension; long-run
+  adaptive Spotify polling/battery.
+
 ### New unsigned validation IPA
 
 - `build/HuaSideload-1.5.3-reliability-c6-unsigned.ipa` (~2.4 MB)
@@ -667,8 +695,8 @@ a second useful watch app exists.
 - Bundle ID `com.example.huasideload`, version `1.5.3` build `14`,
   `UIBackgroundModes=[bluetooth-central, audio, voip]` preserved, no URL scheme
   added, unsigned (no profile/certificate/secrets), signing credentials
-  untouched. Ready for Signulous upload if device validation of the new
-  platform/Settings UI is desired; not installed yet.
+  untouched. Signed via Signulous and physically validated in the C6 physical
+  check above.
 
 ### Test log additions (automated vs physical)
 
@@ -678,4 +706,7 @@ a second useful watch app exists.
 | 2026-12-16 | C6 | `node tests/watch/run.mjs` | Pass — 13 tests, 0 failures (automated/simulated) |
 | 2026-12-16 | C6 | iPhone Release archive + unsigned IPA validation | Pass — ARCHIVE SUCCEEDED (automated) |
 | 2026-12-16 | C6 | WatchPlayer 1.0.3 rebuild + sign + `check-watch-bin.py` | Pass — RESULT: OK (automated) |
+| 2026-12-16 | C6 | Updated HuaSideload IPA + WatchPlayer 1.0.3 install on physical iPhone/Fit 4 | Pass (physical) |
+| 2026-12-16 | C6 | Communication unlocked and locked iPhone | Pass (physical) |
+| 2026-12-16 | C6 | App permissions shows `com.vesstra.watchplayer` Verified certificate | Pass (physical) |
 | — | C6 | Real Fit 4 fingerprint TLV population/format, two-app physical routing, background reconnect/BT toggle, force-quit recovery, heap stress | Unverified on hardware (deferred/not required for C6 code completion) |

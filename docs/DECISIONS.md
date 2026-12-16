@@ -212,5 +212,25 @@ Short, dated architectural/product decisions. The full reasoning lives in
   changed certificates and removed services lose stale grants). Settings lists
   verified apps with toggles and unverified/unknown apps without toggles.
   Physical multi-app/fingerprint validation remains deferred per D-015; C6 is
-  complete in code and automated tests and ready for validation (new unsigned
-  IPA `f89f7be0…`).
+  complete in code, automated tests and physical validation (new unsigned IPA
+  `f89f7be0…`).
+
+## 2026-12-16 — C6 physical validation and C7/C8 start
+
+- **D-024 — C6 physically validated; proceed to Spotify integration while
+  keeping remaining hardware scenarios explicitly unverified.**
+  The updated signed C6 HuaSideload IPA and WatchPlayer 1.0.3 installed on the
+  physical iPhone + Huawei Watch Fit 4; communication works with the iPhone
+  unlocked and locked; Features → App permissions displays
+  `com.vesstra.watchplayer` with Verified certificate. Unverified hardware
+  scenarios remain listed separately in `IMPLEMENTATION_NOTES.md` and
+  `WATCH_COMMUNICATION_TEST.md`: real incoming fingerprint TLV `0x05`
+  population/format on the Fit 4, two-app physical routing/independent grants
+  (deferred), Bluetooth off/on reconnect, force-quit recovery, 20× lifecycle/heap
+  stability, iOS background wake/network timing, and physical Spotify polling
+  battery/usage. C7/C8 Spotify implementation proceeds with API facts
+  re-verified 2026-12-16 (Personal tier, owner Premium + up to 5 users,
+  Authorization Code + PKCE, custom-scheme redirect exact match, 1 h access
+  tokens, 6-month refresh tokens, playback-control endpoints, `/me/library`,
+  `/playlists/{id}/items`, `product` removed from `/me`, 429 quota vs rate
+  limit).
