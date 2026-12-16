@@ -143,3 +143,12 @@ Short, dated architectural/product decisions. The full reasoning lives in
   verified upstream `tools/build-watch-app.sh` with the installed SDK/Node and
   then `scripts/sign.sh`; the signed `WatchPlayer.bin` checks OK. Physical
   install/testing remains pending; C5 is not passed until it runs on the watch.
+- **D-019 — Use the watch Developer UDID in the provisioning profile, not the debug UDID.**
+  The first reissued profile authorized the watch's debug UDID (`5D1754…`),
+  which would fail installation with 103 at 10%. The user registered the
+  Developer UDID `8C1E3912A8DD627667C5600ED4E70F9026935C47603FBD3C2D33EBC27BB54E5E`
+  in AGC and downloaded a new profile; `verify-profile` confirms it is signed
+  and authorizes only that UDID. The bin was re-signed with the existing
+  certificate/private key; `scripts/sign.sh` now pre-verifies the profile and
+  prints its authorized device IDs. The old profile is kept only as a local
+  `.wrong-udid.bak` and must not be used for builds.

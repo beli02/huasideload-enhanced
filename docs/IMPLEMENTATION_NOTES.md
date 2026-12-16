@@ -404,17 +404,26 @@ the valid signed bin; `check-watch-bin.py` validates the artifact instead.
 plus only `*.png.bin` and no `icon.bin`/`icon_small.bin`. Source was converted
 to the legacy Lite layout (`js/default`, legacy config, 114/41 icons); the
 upstream legacy builder produces `/assets/js/default/...`, `icon.bin`,
-`icon_small.bin`, etc. Latest signed artifact: `WatchPlayer.bin` (152 KB,
-SHA-256 `cece93e76ee935df6cc2ca08e391e4aa01df88a523440c17e79462a69feeb7d4`);
+`icon_small.bin`, etc.
+
+**Profile UDID corrected and bin re-signed.** The first profile contained the
+watch's *debug* UDID (`5D1754C3BB1574FC9C4F5ED4AC239AF3CD49D981B94D4C93FCFD761C27912019`,
+backed up as `signing/WatchPlayerProfileDebug.wrong-udid.bak`), which is wrong
+for the installer. The user registered the **Developer UDID**
+`8C1E3912A8DD627667C5600ED4E70F9026935C47603FBD3C2D33EBC27BB54E5E` in AGC and
+downloaded a reissued profile (`WatchPlayerProfileDebug-2.p7b`, SHA-256
+`9fc3b98797f5ee4fad4aeb652a715e196a29a6623af234d70a615ff20fe9f545`), now
+installed as `signing/WatchPlayerProfileDebug.p7b`. Verification:
+`hap-sign-tool verify-profile` → `verifiedPassed=true`; profile bundle
+`com.vesstra.watchplayer`, debug, validity 2026-12-16 10:36:33 → 2026-12-30
+10:26:33 UTC, only device ID is the developer UDID above; leaf certificate is
+identical to before; existing p12/cert were reused. `scripts/sign.sh` now runs
+`verify-profile` before signing and prints the authorized device UDID(s).
+Latest signed artifact: `WatchPlayer.bin` (155,296 bytes, SHA-256
+`5baf0f1ce965bb878fa647e178a3aa39209793de6272995acd540c5c28526513`);
 `check-watch-bin.py` → **RESULT: OK**, bundle `com.vesstra.watchplayer`,
-version `1.0.1` / `1000001`, debug profile contains the *debug* UDID
-`5D1754C3BB1574FC9C4F5ED4AC239AF3CD49D981B94D4C93FCFD761C27912019` — which the
-user identified as the wrong identifier for installation. The watch's actual
-**Developer UDID** is
-`8C1E3912A8DD627667C5600ED4E70F9026935C47603FBD3C2D33EBC27BB54E5E`. The
-profile must be regenerated in AGC with the same debug certificate and this
-developer UDID, then the bin re-signed with `scripts/sign.sh` before physical
-install; this is the expected cause of a 103 at 10% failure.
+version `1.0.1` / `1000001`; embedded profile contains only the developer UDID
+above. Physical install is still pending; this is the artifact to test.
 
 No iPhone-side or repo source change was needed for C5; the installed C4 IPA
 already contains the platform/Echo. **Physical install and C5 matrix are still
