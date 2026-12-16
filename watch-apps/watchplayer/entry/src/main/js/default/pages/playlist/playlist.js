@@ -154,7 +154,7 @@ export default {
             }, { budget: 6000, priority: 1 });
         } catch (e) {
             this.loading = false;
-            this.showErrorPanel('Error', 'Tap Retry');
+            this.showErrorPanel('Error', 'Tap Refresh');
         }
     },
 
@@ -202,9 +202,13 @@ export default {
         var position = index < 0 ? 0 : this.off + index;
         this.err = '';
         this.setBusy(true);
+        var args = { u: 'spotify:playlist:' + selection.id, off: position };
+        if (selection.deviceId) {
+            args.d = selection.deviceId;
+        }
         var that = this;
         try {
-            companion.command('sp', 'playpl', { u: 'spotify:playlist:' + selection.id, off: position }, function (result) {
+            companion.command('sp', 'playpl', args, function (result) {
                 if (!that.alive) {
                     return;
                 }
@@ -224,18 +228,13 @@ export default {
                     return;
                 }
                 var code = (result && result.e) || 'api';
-                var state = viewLib.errorView(code);
+                // Keep browsing available while idle or when a player command fails.
                 that.err = viewLib.shortError(code);
-                that.awaitingLink = (state.mode === 'offline');
-                if (code === 'api' || code === 'rate') {
-                    // Playback availability is separate from list browsing: keep the list and show error.
-                    return;
-                }
-                that.showErrorPanel(state.stateTitle, state.stateHint);
+                that.awaitingLink = (code === 'timeout' || code === 'send' || code === 'net');
             }, { budget: 8000 });
         } catch (e) {
             this.setBusy(false);
-            this.showErrorPanel('Error', 'Tap Retry');
+            this.showErrorPanel('Error', 'Tap Refresh');
         }
     },
 

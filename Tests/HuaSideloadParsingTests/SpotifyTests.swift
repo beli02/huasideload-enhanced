@@ -1274,6 +1274,95 @@ final class SpotifyServiceTests: XCTestCase {
         _ = requestsLog; _ = budget; _ = disallowPause
     }
 
+    func testSelectedDeviceIDResumeAlbumContextAndRestrictedDeviceFlag() async {
+        let fixture = makeServiceFixture(initialTokens: makeTokens()) { request in
+            if request.url.path.hasSuffix("/me/player/devices") {
+                return makeJSONResponse(["devices": [
+                    ["id": "dev123", "name": "iPhone", "type": "Smartphone", "is_active": true, "is_restricted": false],
+                    ["id": "restricted9", "name": "Restricted", "type": "Speaker", "is_active": false, "is_restricted": true]
+                ]])
+            }
+            if request.url.path.hasSuffix("/me/player") {
+                return makeJSONResponse(playbackJSON(isPlaying: false))
+            }
+            if request.url.containsPlayerCommand {
+                return emptyResponse(status: 204)
+            }
+            if request.url.path.hasSuffix("/me/library/contains") {
+                return makeJSONResponse([false])
+            }
+            return emptyResponse(status: 204)
+        }
+        let (service, _, transport, _, _, _, clock) = fixture
+        let ctx = { makeContext(clock: clock.clock, deadlineMillis: 7000) }
+        let entered = await service.handle(request("enter", cid: nil), context: ctx())
+        XCTAssertTrue(entered.isSuccess)
+
+        // Resume with an explicit device_id: no body, query carries device_id.
+        let resume = await service.handle(request("play", args: ["d": "dev123"], cid: "devcmd01"), context: ctx())
+        XCTAssertTrue(resume.isSuccess)
+        let resumeReq = transport.requests(matchingPath: "/me/player/play").last!
+        XCTAssertNil(resumeReq.body)
+        XCTAssertEqual(queryValues(resumeReq.url)["device_id"], "dev123")
+        XCTAssertTrue(resumeReq.url.absoluteString.contains("device_id=dev123"))
+
+        // Album context + offset + device_id (used by Library saved albums/1.0.6).
+        let album = await service.handle(request("play", args: ["c": "spotify:album:album1", "off": 2, "d": "dev123"], cid: "devcmd02"), context: ctx())
+        XCTAssertTrue(album.isSuccess)
+        let albumReq = transport.requests(matchingPath: "/me/player/play").last!
+        let albumBody = (try? JSONSerialization.jsonObject(with: albumReq.body ?? Data())) as? [String: Any]
+        XCTAssertEqual(albumBody?["context_uri"] as? String, "spotify:album:album1")
+        XCTAssertEqual((albumBody?["offset"] as? [String: Any])?["position"] as? Int, 2)
+        XCTAssertEqual(queryValues(albumReq.url)["device_id"], "dev123")
+
+        // Other player controls also propagate the selected device_id.
+        let pause = await service.handle(request("pause", args: ["d": "dev123"], cid: "devcmd03"), context: ctx())
+        XCTAssertTrue(pause.isSuccess)
+        XCTAssertEqual(queryValues(transport.requests(matchingPath: "/me/player/pause").last!.url)["device_id"], "dev123")
+        let next = await service.handle(request("next", args: ["d": "dev123"], cid: "devcmd04"), context: ctx())
+        XCTAssertTrue(next.isSuccess)
+        XCTAssertEqual(queryValues(transport.requests(matchingPath: "/me/player/next").last!.url)["device_id"], "dev123")
+        let prev = await service.handle(request("prev", args: ["d": "dev123"], cid: "devcmd05"), context: ctx())
+        XCTAssertTrue(prev.isSuccess)
+        XCTAssertEqual(queryValues(transport.requests(matchingPath: "/me/player/previous").last!.url)["device_id"], "dev123")
+        let seek = await service.handle(request("seek", args: ["p": 1000, "d": "dev123"], cid: "devcmd06"), context: ctx())
+        XCTAssertTrue(seek.isSuccess)
+        XCTAssertEqual(queryValues(transport.requests(matchingPath: "/me/player/seek").last!.url)["device_id"], "dev123")
+        let vol = await service.handle(request("vol", args: ["v": 40, "d": "dev123"], cid: "devcmd07"), context: ctx())
+        XCTAssertTrue(vol.isSuccess)
+        XCTAssertEqual(queryValues(transport.requests(matchingPath: "/me/player/volume").last!.url)["device_id"], "dev123")
+        let shuffle = await service.handle(request("shuffle", args: ["on": 1, "d": "dev123"], cid: "devcmd08"), context: ctx())
+        XCTAssertTrue(shuffle.isSuccess)
+        XCTAssertEqual(queryValues(transport.requests(matchingPath: "/me/player/shuffle").last!.url)["device_id"], "dev123")
+        let repeatMode = await service.handle(request("repeat", args: ["m": "off", "d": "dev123"], cid: "devcmd09"), context: ctx())
+        XCTAssertTrue(repeatMode.isSuccess)
+        XCTAssertEqual(queryValues(transport.requests(matchingPath: "/me/player/repeat").last!.url)["device_id"], "dev123")
+        let playpl = await service.handle(request("playpl", args: ["u": "spotify:playlist:pl1", "off": 1, "d": "dev123"], cid: "devcmd10"), context: ctx())
+        XCTAssertTrue(playpl.isSuccess)
+        XCTAssertEqual(queryValues(transport.requests(matchingPath: "/me/player/play").last!.url)["device_id"], "dev123")
+
+        // Invalid device IDs are rejected without network calls; off without context is rejected.
+        let before = transport.requests.count
+        let badDevice = await service.handle(request("play", args: ["d": "bad device"], cid: "devcmd11"), context: ctx())
+        XCTAssertEqual(badDevice.errorCode, .bad)
+        let tooLong = await service.handle(request("play", args: ["d": String(repeating: "a", count: 201)], cid: "devcmd12"), context: ctx())
+        XCTAssertEqual(tooLong.errorCode, .bad)
+        let badOff = await service.handle(request("play", args: ["u": "spotify:track:abc", "off": 2], cid: "devcmd13"), context: ctx())
+        XCTAssertEqual(badOff.errorCode, .bad)
+        XCTAssertEqual(transport.requests.count, before)
+
+        // Devices page exposes restricted flag so the watch only offers controllable devices.
+        let devices = await service.handle(request("devices", cid: nil), context: ctx())
+        XCTAssertTrue(devices.isSuccess)
+        let ds = devices.data?["ds"] as? [[String: Any]]
+        XCTAssertEqual(ds?[0]["i"] as? String, "dev123")
+        XCTAssertEqual(ds?[0]["r"] as? Int, 0)
+        XCTAssertEqual(ds?[1]["r"] as? Int, 1)
+        XCTAssertTrue(SpotifyConfig.isValidDeviceID("dev-A_1:2"))
+        XCTAssertFalse(SpotifyConfig.isValidDeviceID(""))
+        XCTAssertFalse(SpotifyConfig.isValidDeviceID("has space"))
+    }
+
     func testCommandPostFetchFailureReturnsStaleOkAndNoMutationRetry() async {
         var playbackCount = 0
         var mutationCount = 0

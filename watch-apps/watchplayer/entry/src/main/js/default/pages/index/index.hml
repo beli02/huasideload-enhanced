@@ -1,4 +1,5 @@
 <div class="container">
+  <image class="logo" src="/common/images/logo.png"></image>
   <text class="title">WatchPlayer</text>
   <text class="subtitle">Spotify remote</text>
 </div>

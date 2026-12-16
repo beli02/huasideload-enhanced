@@ -98,4 +98,13 @@ struct SpotifyConfig: Equatable {
         guard !value.isEmpty, value.count <= 64 else { return false }
         return value.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
     }
+
+    // Spotify device IDs are opaque printable tokens; keep them bounded and reject whitespace/
+    // control characters. They are always percent-encoded as a query value by URLComponents.
+    static func isValidDeviceID(_ value: String) -> Bool {
+        guard !value.isEmpty, value.count <= 200 else { return false }
+        return value.unicodeScalars.allSatisfy { scalar in
+            scalar.value >= 0x21 && scalar.value <= 0x7E
+        }
+    }
 }

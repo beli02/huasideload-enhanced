@@ -280,3 +280,21 @@ Short, dated architectural/product decisions. The full reasoning lives in
   paused/idle/hidden. The physical handoff requires the explicit grant-off
   denial → grant-on locked-iPhone read check and 30-minute device sessions;
   these remain listed as pending/unverified until observed on hardware.
+
+## 2026-12-16 — WatchPlayer 1.0.5 layout/device decisions
+
+- **D-029 — Fit 4 screens use a fixed 408×480 portrait viewport with 376px safe
+  content and explicit pixel sizes.** Now Playing, Devices, Playlists and
+  Playlist pages all use 408×480 CSS (no 466×466, no percentages), large
+  transport buttons inside 16px edges, single-line UTF-8-safe truncation for
+  long titles. A Node layout test enforces the viewport/safe edges for every
+  page stylesheet.
+- **D-030 — Device selection is explicit and distinct from Bluetooth
+  disconnection.** When Spotify reports no active playback, the watch fetches
+  `devices` once on entry/manual refresh; restricted devices are excluded;
+  selecting a controllable device stores its id and all player commands carry
+  optional validated `d` as Spotify `device_id` (Resume via `play` with no body,
+  playlists via `playpl` offset). The idle panel shows “Open Spotify on a
+  device” + Refresh when no device is available; Bluetooth/phone offline stays
+  “Disconnected / Open HuaSideload on iPhone”. Browsing stays available while
+  idle. Paused tracks show **Resume**.

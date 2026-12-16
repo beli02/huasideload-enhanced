@@ -1,0 +1,133 @@
+/* Watch Fit 4 Spotify device picker. Fixed 408x480 viewport, 376px content. */
+.page {
+  width: 408px;
+  height: 480px;
+  flex-direction: column;
+  align-items: center;
+  background-color: #0b0b0b;
+}
+
+.topbar {
+  width: 376px;
+  height: 34px;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.backbtn {
+  width: 90px;
+  height: 32px;
+  border-radius: 10px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+}
+
+.refreshbtn {
+  width: 100px;
+  height: 32px;
+  border-radius: 10px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+}
+
+.gap8 {
+  width: 8px;
+  height: 32px;
+}
+
+.title {
+  width: 170px;
+  height: 32px;
+  font-size: 21px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.smallbtn {
+  width: 86px;
+  height: 24px;
+  font-size: 15px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.errline {
+  width: 376px;
+  height: 18px;
+  font-size: 13px;
+  color: #ff8a8a;
+  text-align: center;
+}
+
+.list {
+  width: 376px;
+  height: 336px;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.row {
+  width: 376px;
+  height: 52px;
+  border-radius: 12px;
+  background-color: #171717;
+  justify-content: center;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.rowlabel {
+  width: 356px;
+  height: 32px;
+  font-size: 18px;
+  color: #ffffff;
+  text-align: left;
+}
+
+.statepanel {
+  width: 376px;
+  height: 336px;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 16px;
+}
+
+.statetitle {
+  width: 376px;
+  height: 52px;
+  font-size: 26px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.statehint {
+  width: 376px;
+  height: 64px;
+  font-size: 18px;
+  color: #b3b3b3;
+  text-align: center;
+  margin-top: 8px;
+}
+
+.statebtn {
+  width: 140px;
+  height: 42px;
+  border-radius: 13px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+  margin-top: 16px;
+}
+
+.foot {
+  width: 376px;
+  height: 36px;
+  font-size: 14px;
+  color: #8a8a8a;
+  text-align: center;
+  margin-top: 8px;
+}

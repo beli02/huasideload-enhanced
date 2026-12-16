@@ -510,6 +510,7 @@ struct SpotifyDeviceSummary: Equatable {
     let name: String
     let type: String
     let isActive: Bool
+    var isRestricted: Bool = false
 }
 
 enum SpotifyPageEncoder {
@@ -560,7 +561,8 @@ enum SpotifyPageEncoder {
                 ["i": ProtocolCodec.truncateUTF8(device.id, maxBytes: 64),
                  "n": ProtocolCodec.truncateUTF8(device.name, maxBytes: budget),
                  "t": ProtocolCodec.truncateUTF8(device.type, maxBytes: 16),
-                 "a": device.isActive ? 1 : 0]
+                 "a": device.isActive ? 1 : 0,
+                 "r": device.isRestricted ? 1 : 0]
             }
             data = ["ds": encoded, "mr": more ? 1 : 0]
             if size(data) <= maxDataBytes { return data }

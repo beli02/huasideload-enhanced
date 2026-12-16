@@ -9,17 +9,14 @@
   <text class="errline">{{err}}</text>
 
   <div class="player" show="{{showPlayer}}">
-    <div class="nowrow">
+    <div class="artrow">
       <div class="art">
-        <text class="artlabel">SP</text>
-      </div>
-      <div class="gap16"></div>
-      <div class="meta">
-        <text class="title">{{title}}</text>
-        <text class="artist">{{artist}}</text>
-        <text class="device">{{deviceLine}}</text>
+        <image class="logoimg" src="/common/images/logo.png"></image>
       </div>
     </div>
+    <text class="title">{{title}}</text>
+    <text class="artist">{{artist}}</text>
+    <text class="device">{{deviceLine}}</text>
 
     <div class="progresswrap">
       <div class="bar">
@@ -33,46 +30,54 @@
     </div>
 
     <div class="controls">
-      <div class="spacer8"></div>
+      <div class="spacer20"></div>
       <div class="sidebtn" onclick="doPrev">
         <text class="ctrllabel" style="color: {{prevColor}};">Prev</text>
       </div>
-      <div class="gap18"></div>
+      <div class="gap12"></div>
       <div class="playbtn" style="background-color: {{playBg}};" onclick="doPlayPause">
         <text class="playlabel" style="color: {{playFg}};">{{playLabel}}</text>
       </div>
-      <div class="gap18"></div>
+      <div class="gap12"></div>
       <div class="sidebtn" onclick="doNext">
         <text class="ctrllabel" style="color: {{nextColor}};">Next</text>
       </div>
-      <div class="spacer8"></div>
+      <div class="spacer20"></div>
     </div>
-
-    <div class="bottomrow">
-      <div class="likebtn" onclick="doLike">
-        <text class="bottomlabel" style="color: {{likeColor}};">{{likeLabel}}</text>
-      </div>
-      <div class="gap12"></div>
-      <div class="listsbtn" onclick="openPlaylists">
-        <text class="bottomlabel">Playlists</text>
-      </div>
-    </div>
-
-    <text class="hintline">{{hintText}}</text>
   </div>
 
   <div class="statepanel" show="{{showState}}">
     <text class="statetitle">{{stateTitle}}</text>
     <text class="statehint">{{stateHint}}</text>
-    <div class="statebuttons">
+    <div class="statebuttons" style="width: {{stateButtonsWidth}}px;">
       <div class="statebtn" onclick="doRefresh">
-        <text class="smallbtn">Retry</text>
+        <text class="smallbtn">Refresh</text>
       </div>
-      <div class="gap12"></div>
-      <div class="statebtn" onclick="openPlaylists">
-        <text class="smallbtn">Playlists</text>
+      <div class="gap10"></div>
+      <div class="statebtn" onclick="openDevices">
+        <text class="smallbtn">Devices</text>
+      </div>
+      <div class="gap10" show="{{showResume}}"></div>
+      <div class="statebtn" show="{{showResume}}" onclick="doResume">
+        <text class="smallbtn">Resume</text>
       </div>
     </div>
     <text class="statefoot">{{err}}</text>
   </div>
+
+  <div class="bottomrow">
+    <div class="likebtn" onclick="doLike">
+      <text class="bottomlabel" style="color: {{likeColor}};">{{likeLabel}}</text>
+    </div>
+    <div class="gap8"></div>
+    <div class="listsbtn" onclick="openPlaylists">
+      <text class="bottomlabel">Playlists</text>
+    </div>
+    <div class="gap8"></div>
+    <div class="devicebtn" onclick="openDevices">
+      <text class="bottomlabel">Devices</text>
+    </div>
+  </div>
+
+  <text class="hintline">{{hintText}}</text>
 </div>

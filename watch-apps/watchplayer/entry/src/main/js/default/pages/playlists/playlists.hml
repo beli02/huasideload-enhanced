@@ -23,8 +23,8 @@
   <div class="statepanel" show="{{showState}}">
     <text class="statetitle">{{stateTitle}}</text>
     <text class="statehint">{{stateHint}}</text>
-    <div class="statebtn" onclick="doRetry">
-      <text class="smallbtn">Retry</text>
+    <div class="statebtn" onclick="doRefresh">
+      <text class="smallbtn">Refresh</text>
     </div>
   </div>
 

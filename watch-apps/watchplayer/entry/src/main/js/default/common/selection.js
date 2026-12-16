@@ -1,7 +1,10 @@
-// Small in-memory selection passed from the playlists page to the playlist page.
-// Only one playlist id/name/offset; cleared on app destroy or page re-entry as needed.
+// Small in-memory selection shared between pages: one playlist/album and an
+// optional target Spotify device chosen on the Devices page.
 export default {
     id: '',
     name: '',
-    off: 0
+    off: 0,
+    deviceId: '',
+    deviceName: '',
+    returnUri: ''
 };

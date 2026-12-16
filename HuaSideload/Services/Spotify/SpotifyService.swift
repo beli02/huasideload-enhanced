@@ -338,7 +338,8 @@ final class SpotifyService: CompanionService, ObservableObject {
                 let name = SpotifyPlaybackMapper.nonEmptyString(dict["name"]) ?? "Device"
                 let type = SpotifyPlaybackMapper.stringValue(dict["type"])
                 let active = SpotifyPlaybackMapper.boolValue(dict["is_active"])
-                return SpotifyDeviceSummary(id: id, name: name, type: type, isActive: active)
+                let restricted = SpotifyPlaybackMapper.boolValue(dict["is_restricted"])
+                return SpotifyDeviceSummary(id: id, name: name, type: type, isActive: active, isRestricted: restricted)
             }
             return .ok(SpotifyPageEncoder.devicesData(summaries))
         } catch let error as SpotifyAPIError {
@@ -419,11 +420,22 @@ final class SpotifyService: CompanionService, ObservableObject {
         counters.lastPollReason = "command:\(op)"
         do {
             try budget.requireWork()
+            // Optional explicit controllable/selected device id; validated once for player commands.
+            var deviceID: String?
+            if op != "like", let rawDevice = args["d"] {
+                guard let value = rawDevice as? String, SpotifyConfig.isValidDeviceID(value) else {
+                    throw SpotifyAPIError.badArguments
+                }
+                deviceID = value
+            }
             switch op {
             case "play":
                 let u = args["u"]
                 let c = args["c"]
                 if u != nil && c != nil { throw SpotifyAPIError.badArguments }
+                if args["off"] != nil && c == nil { throw SpotifyAPIError.badArguments }
+                let offset = offsetArg(args["off"], defaultValue: 0) ?? -1
+                guard offset >= 0 else { throw SpotifyAPIError.badArguments }
                 var body: [String: Any]?
                 if let rawU = u {
                     guard let uri = rawU as? String, SpotifyConfig.isValidSpotifyURI(uri) else {
@@ -439,25 +451,27 @@ final class SpotifyService: CompanionService, ObservableObject {
                     guard let uri = rawC as? String, SpotifyConfig.isValidSpotifyURI(uri) else {
                         throw SpotifyAPIError.badArguments
                     }
-                    body = ["context_uri": uri]
+                    var value: [String: Any] = ["context_uri": uri]
+                    if offset > 0 { value["offset"] = ["position": offset] }
+                    body = value
                 }
                 _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
-                    try await api.play(token: token, body: body, budget: requestBudget)
+                    try await api.play(token: token, body: body, budget: requestBudget, deviceID: deviceID)
                 }
 
             case "pause":
                 _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
-                    try await api.pause(token: token, budget: requestBudget)
+                    try await api.pause(token: token, budget: requestBudget, deviceID: deviceID)
                 }
 
             case "next":
                 _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
-                    try await api.next(token: token, budget: requestBudget)
+                    try await api.next(token: token, budget: requestBudget, deviceID: deviceID)
                 }
 
             case "prev":
                 _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
-                    try await api.previous(token: token, budget: requestBudget)
+                    try await api.previous(token: token, budget: requestBudget, deviceID: deviceID)
                 }
 
             case "seek":
@@ -469,7 +483,7 @@ final class SpotifyService: CompanionService, ObservableObject {
                     clamped = min(position, Int(duration))
                 }
                 _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
-                    try await api.seek(token: token, positionMs: clamped, budget: requestBudget)
+                    try await api.seek(token: token, positionMs: clamped, budget: requestBudget, deviceID: deviceID)
                 }
 
             case "vol":
@@ -480,7 +494,7 @@ final class SpotifyService: CompanionService, ObservableObject {
                     throw SpotifyAPIError.noVolume
                 }
                 _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
-                    try await api.setVolume(token: token, percent: volume, budget: requestBudget)
+                    try await api.setVolume(token: token, percent: volume, budget: requestBudget, deviceID: deviceID)
                 }
 
             case "shuffle":
@@ -488,7 +502,7 @@ final class SpotifyService: CompanionService, ObservableObject {
                     throw SpotifyAPIError.badArguments
                 }
                 _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
-                    try await api.setShuffle(token: token, on: on == 1, budget: requestBudget)
+                    try await api.setShuffle(token: token, on: on == 1, budget: requestBudget, deviceID: deviceID)
                 }
 
             case "repeat":
@@ -496,7 +510,7 @@ final class SpotifyService: CompanionService, ObservableObject {
                     throw SpotifyAPIError.badArguments
                 }
                 _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
-                    try await api.setRepeat(token: token, mode: mode, budget: requestBudget)
+                    try await api.setRepeat(token: token, mode: mode, budget: requestBudget, deviceID: deviceID)
                 }
 
             case "like":
@@ -535,7 +549,7 @@ final class SpotifyService: CompanionService, ObservableObject {
                 var body: [String: Any] = ["context_uri": uri]
                 if offset > 0 { body["offset"] = ["position": offset] }
                 _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
-                    try await api.play(token: token, body: body, budget: requestBudget)
+                    try await api.play(token: token, body: body, budget: requestBudget, deviceID: deviceID)
                 }
 
             default:

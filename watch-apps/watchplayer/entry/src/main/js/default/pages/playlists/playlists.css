@@ -1,22 +1,23 @@
-/* Watch Fit 4 playlist browser. Fixed 466x466 canvas with explicit pixel sizes. */
+/* Watch Fit 4 playlist browser. Fixed 408x480 portrait viewport, 376px content. */
 .page {
-  width: 466px;
-  height: 466px;
+  width: 408px;
+  height: 480px;
   flex-direction: column;
   align-items: center;
   background-color: #0b0b0b;
 }
 
 .topbar {
-  width: 430px;
-  height: 38px;
+  width: 376px;
+  height: 34px;
   flex-direction: row;
   align-items: center;
+  margin-top: 4px;
 }
 
 .backbtn {
-  width: 108px;
-  height: 34px;
+  width: 104px;
+  height: 32px;
   border-radius: 10px;
   background-color: #1c1c1c;
   justify-content: center;
@@ -25,44 +26,44 @@
 
 .gap10 {
   width: 10px;
-  height: 34px;
+  height: 32px;
 }
 
 .title {
-  width: 312px;
-  height: 34px;
-  font-size: 22px;
+  width: 262px;
+  height: 32px;
+  font-size: 21px;
   color: #ffffff;
   text-align: left;
 }
 
 .smallbtn {
-  width: 100px;
-  height: 26px;
-  font-size: 17px;
+  width: 96px;
+  height: 24px;
+  font-size: 15px;
   color: #ffffff;
   text-align: center;
 }
 
 .errline {
-  width: 430px;
+  width: 376px;
   height: 18px;
-  font-size: 14px;
+  font-size: 13px;
   color: #ff8a8a;
   text-align: center;
 }
 
 .list {
-  width: 430px;
-  height: 324px;
+  width: 376px;
+  height: 304px;
   flex-direction: column;
   align-items: center;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 
 .row {
-  width: 430px;
-  height: 38px;
+  width: 376px;
+  height: 36px;
   border-radius: 10px;
   background-color: #171717;
   justify-content: center;
@@ -71,42 +72,42 @@
 }
 
 .rowlabel {
-  width: 410px;
-  height: 30px;
-  font-size: 18px;
+  width: 356px;
+  height: 28px;
+  font-size: 17px;
   color: #ffffff;
   text-align: left;
 }
 
 .statepanel {
-  width: 430px;
-  height: 324px;
+  width: 376px;
+  height: 304px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 
 .statetitle {
-  width: 420px;
-  height: 50px;
-  font-size: 28px;
+  width: 376px;
+  height: 48px;
+  font-size: 26px;
   color: #ffffff;
   text-align: center;
 }
 
 .statehint {
-  width: 420px;
-  height: 64px;
-  font-size: 19px;
+  width: 376px;
+  height: 60px;
+  font-size: 18px;
   color: #b3b3b3;
   text-align: center;
   margin-top: 6px;
 }
 
 .statebtn {
-  width: 160px;
-  height: 46px;
+  width: 140px;
+  height: 42px;
   border-radius: 13px;
   background-color: #1c1c1c;
   justify-content: center;
@@ -115,16 +116,16 @@
 }
 
 .navrow {
-  width: 430px;
-  height: 48px;
+  width: 376px;
+  height: 44px;
   flex-direction: row;
   align-items: center;
   margin-top: 4px;
 }
 
 .navbtn {
-  width: 128px;
-  height: 42px;
+  width: 112px;
+  height: 38px;
   border-radius: 12px;
   background-color: #1c1c1c;
   justify-content: center;
@@ -132,17 +133,17 @@
 }
 
 .navlabel {
-  width: 120px;
-  height: 30px;
-  font-size: 19px;
+  width: 104px;
+  height: 28px;
+  font-size: 17px;
   color: #ffffff;
   text-align: center;
 }
 
 .pagelabel {
-  width: 174px;
-  height: 30px;
-  font-size: 17px;
+  width: 152px;
+  height: 28px;
+  font-size: 16px;
   color: #b3b3b3;
   text-align: center;
 }

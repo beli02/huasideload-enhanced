@@ -125,7 +125,7 @@ export default {
             }, { budget: 6000, priority: 1 });
         } catch (e) {
             this.loading = false;
-            this.showErrorPanel('Error', 'Tap Retry');
+            this.showErrorPanel('Error', 'Tap Refresh');
         }
     },
 
@@ -178,7 +178,7 @@ export default {
             router.replace({ uri: 'pages/playlist/playlist' });
         } catch (e) {
             this.err = 'Navigation error';
-            this.showErrorPanel('Error', 'Tap Retry');
+            this.showErrorPanel('Error', 'Tap Refresh');
         }
     },
 

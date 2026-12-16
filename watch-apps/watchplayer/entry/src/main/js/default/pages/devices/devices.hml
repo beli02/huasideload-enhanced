@@ -1,0 +1,34 @@
+<div class="page">
+  <div class="topbar">
+    <div class="backbtn" onclick="goBack">
+      <text class="smallbtn">Back</text>
+    </div>
+    <div class="gap8"></div>
+    <text class="title">Devices</text>
+    <div class="gap8"></div>
+    <div class="refreshbtn" onclick="doRefresh">
+      <text class="smallbtn">Refresh</text>
+    </div>
+  </div>
+
+  <text class="errline">{{err}}</text>
+
+  <div class="list" show="{{showList}}">
+    <div class="row" show="{{show0}}" onclick="pick0"><text class="rowlabel">{{n0}}</text></div>
+    <div class="row" show="{{show1}}" onclick="pick1"><text class="rowlabel">{{n1}}</text></div>
+    <div class="row" show="{{show2}}" onclick="pick2"><text class="rowlabel">{{n2}}</text></div>
+    <div class="row" show="{{show3}}" onclick="pick3"><text class="rowlabel">{{n3}}</text></div>
+    <div class="row" show="{{show4}}" onclick="pick4"><text class="rowlabel">{{n4}}</text></div>
+    <div class="row" show="{{show5}}" onclick="pick5"><text class="rowlabel">{{n5}}</text></div>
+  </div>
+
+  <div class="statepanel" show="{{showState}}">
+    <text class="statetitle">{{stateTitle}}</text>
+    <text class="statehint">{{stateHint}}</text>
+    <div class="statebtn" onclick="doRefresh">
+      <text class="smallbtn">Refresh</text>
+    </div>
+  </div>
+
+  <text class="foot">{{footText}}</text>
+</div>

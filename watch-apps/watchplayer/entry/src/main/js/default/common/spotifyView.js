@@ -71,7 +71,7 @@ function errorState(code) {
     case 'premium':
         return { mode: 'premium', title: 'Premium needed', hint: 'Spotify Premium is required' };
     case 'nodevice':
-        return { mode: 'nodevice', title: 'No active device', hint: 'Open Spotify on your iPhone' };
+        return { mode: 'nodevice', title: 'Open Spotify on a device', hint: 'Tap Devices or Refresh' };
     case 'quota':
         return { mode: 'error', title: 'Spotify limit', hint: 'Try again later' };
     case 'rate':
@@ -111,7 +111,7 @@ function shortError(code) {
     case 'premium':
         return 'Premium needed';
     case 'nodevice':
-        return 'No active device';
+        return 'Open Spotify on a device';
     case 'auth':
     case 'reauth':
         return 'Sign in on phone';
@@ -151,7 +151,7 @@ function readyView(data, nowMs, previous) {
         nx: Math.max(0, num(data.nx, 0)),
         stale: stale,
         x: x,
-        playLabel: playing ? 'Pause' : 'Play',
+        playLabel: playing ? 'Pause' : 'Resume',
         playDisabled: !!(playing ? (x & 1) : (x & 2)),
         nextDisabled: !!(x & 4),
         prevDisabled: !!(x & 8),
@@ -177,7 +177,7 @@ function snapshotView(data, nowMs) {
             return statePanel({ mode: 'ad', title: 'Advertisement', hint: 'Spotify is playing an ad' });
         }
         if (num(data.av, 0) === 0) {
-            return statePanel({ mode: 'nodevice', title: 'No active device', hint: 'Open Spotify on your iPhone' });
+            return statePanel({ mode: 'nodevice', title: 'Open Spotify on a device', hint: 'Tap Devices or Refresh' });
         }
         return statePanel({ mode: 'empty', title: 'Nothing playing', hint: 'Start Spotify on your device' });
     }
@@ -270,6 +270,25 @@ function pageItems(data) {
     return data.it.slice(0, 8);
 }
 
+function deviceItems(data) {
+    if (!data || !data.ds || !data.ds.length) {
+        return [];
+    }
+    return data.ds.slice(0, 5);
+}
+
+// Only non-restricted devices with an id can receive commands.
+function controllableDevices(data) {
+    var list = deviceItems(data);
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+        if (list[i] && String(list[i].i || '') && Number(list[i].r || 0) !== 1) {
+            out.push(list[i]);
+        }
+    }
+    return out;
+}
+
 export default {
     PROGRESS_WIDTH: PROGRESS_WIDTH,
     formatTime: formatTime,
@@ -281,5 +300,7 @@ export default {
     interpolate: interpolate,
     trackLabel: trackLabel,
     pageHasMore: pageHasMore,
-    pageItems: pageItems
+    pageItems: pageItems,
+    deviceItems: deviceItems,
+    controllableDevices: controllableDevices
 };

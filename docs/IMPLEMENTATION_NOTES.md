@@ -319,6 +319,70 @@ experience, its simulated flow tests and measurement/acceptance notes.
   30-minute sessions, locked iPhone Spotify reads/commands, and Fit 4 visual
   verification of the new player/playlists pages.
 
+## Checkpoint 10 — WatchPlayer 1.0.5: Fit 4 portrait layout, device selection and Resume
+
+Date: 2026-12-16. Kept as a separate artifact/milestone before Library.
+
+### Changes
+
+- **Portrait Fit 4 layout (408×480 viewport, 376px safe content = 16px margins):**
+  all watch screens (`index`, `player`, `devices`, `playlists`, `playlist`)
+  replaced the 466×466 canvas with fixed 408×480 portrait CSS, explicit pixel
+  sizes on every component, no percentages, large transport buttons inside the
+  safe edges (Prev 88×78, Play/Resume 132×88, Next 88×78, row 376px). Automated
+  Node viewport test scans every page CSS: `.page`/`.container` must be
+  408×480, no `%`, all other widths ≤376px and heights ≤480px.
+- **Long titles/strings:** single-line title truncated to 34 chars with ASCII
+  ellipsis (UTF-8/surrogate-safe helper), artist/device labels bounded;
+  `spotifyView.js` tests cover truncation.
+- **Paused state now shows `Resume`** (`spotifyView.readyView` playLabel);
+  existing Play/Pause semantics and disallow/restricted bits preserved.
+- **No-active-playback / device selection:**
+  - `spotifyView` maps no-active snapshots and `nodevice` errors to **Open
+    Spotify on a device** with **Refresh**; Bluetooth/phone disconnection stays
+    distinct as **Disconnected / Open HuaSideload on iPhone**.
+  - Watch on `enter` or manual `state` refresh when no active playback fetches
+    `sp/devices` once; shows devices hint or the exact “Open Spotify on a
+    device” + Refresh state when none; Library/browsing stays available while
+    idle (bottom navigation always visible, playlist playback errors no longer
+    replace the list).
+  - New `pages/devices` (408×480) lists Auto (active device) plus up to 5
+    controllable devices from `devices` op; restricted devices (`is_restricted`)
+    are excluded via `SpotifyDeviceSummary.isRestricted` encoded as `r`; tap
+    selects `selection.deviceId/deviceName` and returns to Player.
+  - All player controls/commands (`play`, `pause`, `next`, `prev`, `seek`,
+    `vol`, `shuffle`, `repeat`, `playpl`, and album/context `play`) accept
+    optional validated `d` -> Spotify `device_id` query param. Selected device
+    is used for Resume (`PUT /me/player/play?device_id=...` with no body) and
+    playlist start (`playpl` with `off` + `device_id`). Invalid device IDs are
+    rejected as `bad`; `d`/`off` never bypass URI/arg validation.
+  - Player gained a Resume button in the no-active state when a device is
+    selected; top/state Refresh button retained.
+- **App logo:** provided 1254×1254 PNG used for 114×114 `icon.png`, 41×41
+  `icon_small.png`, splash logo and Now Playing artwork (`common/images/logo.png`
+  160×160). Source image kept locally as `WatchPlayer-icon-concept.png` (not
+  needed at runtime; icons/logo PNGs are committed in the watch source).
+
+### Validation / 1.0.5 artifacts (preserved for hardware testing)
+
+- `swift test`: **178 tests, 0 failures** (22 Spotify tests; new device_id/
+  resume/album context/restricted-device tests).
+- `node tests/watch/run.mjs`: **18 tests, 0 failures** (new viewport test and
+  no-active/devices/device_id flow test).
+- Signed 1.0.5 watch artifact: `WatchPlayer-1.0.5.bin` (root project; also
+  local `WatchPlayer.bin`), SHA-256
+  `345df383b40cfd404aa3030367c9498a1802677b5e6e7753328fa55905b2a33f`,
+  `check-watch-bin.py` → `RESULT: OK`, version `1.0.5` / `1000005` with
+  `pages/devices/devices`.
+- Unsigned 1.0.5 iPhone validation IPA:
+  `huawei-watch-sideload-ios/build/HuaSideload-1.5.3-spotify-1.0.5-unsigned.ipa`,
+  SHA-256 `ad69ce32ea51cbb46769ae022765981579be20664d325bdd71c5921e76610426`,
+  Release archive succeeded.
+- Hardware checks pending: physical 408×480 rendering/safe edges/long titles,
+  Resume label on paused track, device picker/device_id Resume and playlist
+  start, Open Spotify on a device + Refresh state, distinct Bluetooth
+  disconnected state. 1.0.5 artifacts kept intact when 1.0.6 is built.
+
 ## Checkpoint 1 — discovery and baseline
 
 ### Repository

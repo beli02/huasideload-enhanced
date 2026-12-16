@@ -11,12 +11,18 @@ keep them in the local project's `signing/` folder (or point
 
 - `pages/index` — plain splash; routes to the player after ~400 ms (the verified
   bridge must not start on the first launch page).
-- `pages/player` — Spotify now-playing remote: title, artist, device, playing /
-  paused / stale status, local 1 s progress interpolation, progress bar, Prev /
-  Play-Pause / Next, Like, Playlists, Refresh and phone/link status. State
-  panels cover loading, disconnected, not signed in / reauth, denied/unverified/
-  disabled, Premium required, no active device, nothing playing, advertisement,
-  quota/rate/API errors and stale snapshots.
+- `pages/player` — portrait 408×480 Spotify now-playing remote: title, artist,
+  device, playing / paused (shows **Resume**) / stale status, local 1 s
+  progress interpolation, progress bar, large Prev / Play-Resume / Next, Like,
+  Playlists, Devices, Refresh and phone/link status. State panels cover
+  loading, disconnected (distinct from **Open Spotify on a device** + Refresh),
+  not signed in / reauth, denied/unverified/disabled, Premium required, no
+  active device (fetches devices once on entry/manual refresh; Resume uses the
+  selected `device_id`), nothing playing, advertisement, quota/rate/API errors
+  and stale snapshots. App logo used for icons/splash/artwork.
+- `pages/devices` — Auto + controllable Spotify devices (restricted excluded)
+  from `sp/devices`; selection stored in `common/selection.js` and applied as
+  `device_id` to player commands/playlist playback.
 - `pages/playlists` — bounded 8-row page of the signed-in user's playlists
   (`sp/pls`), UTF-8 byte-safe names from the phone, Prev/Next paging, no polling.
 - `pages/playlist` — bounded 8-row page of playlist items (`sp/pli`), Play

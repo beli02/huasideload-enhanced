@@ -1,6 +1,7 @@
 import router from '@system.router';
 import companion from '../../common/companion.js';
 import viewLib from '../../common/spotifyView.js';
+import selection from '../../common/selection.js';
 
 function textOf(e) {
     if (!e) {
@@ -19,6 +20,8 @@ export default {
         err: '',
         showPlayer: false,
         showState: true,
+        showResume: false,
+        stateButtonsWidth: 246,
         stateTitle: 'Loading',
         stateHint: 'Contacting HuaSideload',
         title: '',
@@ -29,7 +32,7 @@ export default {
         elapsedText: '0:00',
         durationText: '0:00',
         progressWidth: 0,
-        playLabel: 'Play',
+        playLabel: 'Resume',
         playBg: '#2a2a2a',
         playFg: '#7a7a7a',
         prevColor: '#555555',
@@ -45,11 +48,11 @@ export default {
         this.visible = false;
         this.busy = false;
         this.awaitingLink = false;
+        this.devicesChecking = false;
         this.view = null;
         this.progressTimer = null;
         var that = this;
         try {
-            // openSession first: it clears prior page state/listeners; register status after it.
             companion.openSession();
             companion.onStatus(function (linked) {
                 if (!that.alive) {
@@ -65,7 +68,7 @@ export default {
                     that.updateLink(false);
                     that.err = 'link: ' + problem;
                     if (!that.view) {
-                        that.applyError('timeout');
+                        that.applyError('timeout', 'enter');
                     }
                 } else {
                     that.updateLink(true);
@@ -83,8 +86,9 @@ export default {
         this.visible = true;
         this.busy = false;
         this.err = '';
+        this.updateResumeButton();
         if (!this.companionReady) {
-            this.applyError('timeout');
+            this.applyError('timeout', 'enter');
             return;
         }
         try {
@@ -103,6 +107,7 @@ export default {
     onHide() {
         this.visible = false;
         this.busy = false;
+        this.devicesChecking = false;
         this.stopProgressTimer();
         try {
             companion.onHide();
@@ -114,6 +119,7 @@ export default {
     onDestroy() {
         this.alive = false;
         this.visible = false;
+        this.devicesChecking = false;
         this.stopProgressTimer();
         try {
             companion.onHide();
@@ -130,13 +136,34 @@ export default {
         this.showPlayer = false;
         this.showState = true;
         this.stateTitle = 'Error';
-        this.stateHint = 'Tap Retry to try again';
+        this.stateHint = 'Tap Refresh to try again';
         this.err = where + ': ' + textOf(e);
+        this.updateResumeButton();
     },
 
     updateLink(linked) {
         this.linkText = linked ? 'HuaSideload' : 'Offline';
         this.linkColor = linked ? '#1db954' : '#ff8a8a';
+    },
+
+    updateResumeButton() {
+        this.showResume = !!selection.deviceId;
+        this.stateButtonsWidth = this.showResume ? 374 : 246;
+    },
+
+    deviceArgs(args) {
+        var out = args || {};
+        if (selection.deviceId) {
+            out.d = selection.deviceId;
+        }
+        return out;
+    },
+
+    deviceLineText(activeName) {
+        if (selection.deviceName) {
+            return viewLib.truncateText(selection.deviceName + ' (selected)', 34);
+        }
+        return viewLib.truncateText(activeName || 'Spotify', 34);
     },
 
     onLinkStatus(linked) {
@@ -161,6 +188,7 @@ export default {
         this.stateTitle = 'Loading';
         this.stateHint = 'Contacting HuaSideload';
         this.err = '';
+        this.updateResumeButton();
     },
 
     enter() {
@@ -173,11 +201,11 @@ export default {
                 return;
             }
             if (result && result.ok === 1 && result.d) {
-                that.applySnapshot(result.d);
+                that.applySnapshot(result.d, 'enter');
             } else if (result && result.e === 'canceled') {
-                // Superseded by a command or navigation; its callback owns the UI now.
+                // Superseded by a command or navigation.
             } else {
-                that.applyError((result && result.e) || 'api');
+                that.applyError((result && result.e) || 'api', 'enter');
             }
         });
     },
@@ -206,22 +234,23 @@ export default {
             this.showPlayer = false;
             this.stateTitle = 'Connecting';
             this.stateHint = 'Contacting HuaSideload';
+            this.updateResumeButton();
         }
         this.read('state', 6000, { priority: 1 }, function (result) {
             if (!that.alive || !that.visible) {
                 return;
             }
             if (result && result.ok === 1 && result.d) {
-                that.applySnapshot(result.d);
+                that.applySnapshot(result.d, 'state');
             } else if (result && result.e === 'canceled') {
                 // Ignore superseded reads.
             } else {
-                that.applyError((result && result.e) || 'api');
+                that.applyError((result && result.e) || 'api', 'state');
             }
         });
     },
 
-    applySnapshot(data) {
+    applySnapshot(data, op) {
         var view = viewLib.snapshotView(data, Date.now());
         this.view = view;
         this.updateLink(companion.status().linked);
@@ -229,8 +258,8 @@ export default {
             this.showPlayer = true;
             this.showState = false;
             this.title = viewLib.truncateText(view.title, 34);
-            this.artist = viewLib.truncateText(view.artist, 28);
-            this.deviceLine = viewLib.truncateText(view.device || 'Spotify', 30);
+            this.artist = viewLib.truncateText(view.artist, 34);
+            this.deviceLine = this.deviceLineText(view.device);
             this.statusText = view.statusText;
             this.statusColor = view.stale ? '#ffb347' : '#1db954';
             this.elapsedText = view.elapsedText;
@@ -246,6 +275,8 @@ export default {
             this.hintText = this.busy ? '' : view.hintText;
             this.err = '';
             this.awaitingLink = false;
+            this.devicesChecking = false;
+            this.updateResumeButton();
             this.restartProgressTimer();
             this.schedulePoll(view.nx);
         } else {
@@ -257,10 +288,20 @@ export default {
             this.stateHint = view.stateHint || '';
             this.err = '';
             this.awaitingLink = (view.mode === 'offline');
+            this.updateResumeButton();
+            if (view.mode === 'nodevice') {
+                if (selection.deviceId) {
+                    this.stateTitle = 'No active playback';
+                    this.stateHint = 'Press Resume or open Playlists';
+                }
+                if (op === 'enter' || op === 'state') {
+                    this.checkIdleDevices();
+                }
+            }
         }
     },
 
-    applyError(code) {
+    applyError(code, op) {
         var view = viewLib.errorView(code);
         this.view = view;
         this.stopProgressTimer();
@@ -271,8 +312,48 @@ export default {
         this.stateHint = view.stateHint;
         this.err = '';
         this.busy = false;
+        this.devicesChecking = false;
         this.awaitingLink = (view.mode === 'offline');
+        this.updateResumeButton();
         this.updateLink(companion.status().linked);
+        if (view.mode === 'nodevice' && (op === 'enter' || op === 'state')) {
+            if (selection.deviceId) {
+                this.stateTitle = 'No active playback';
+                this.stateHint = 'Press Resume or open Playlists';
+            }
+            this.checkIdleDevices();
+        }
+    },
+
+    // Called once on entry/manual refresh when Spotify reports no active playback.
+    checkIdleDevices() {
+        if (this.devicesChecking || !this.visible || !this.companionReady) {
+            return;
+        }
+        this.devicesChecking = true;
+        var that = this;
+        this.read('devices', 6000, { priority: 1 }, function (result) {
+            that.devicesChecking = false;
+            if (!that.alive || !that.visible || !that.view || that.view.mode !== 'nodevice') {
+                return;
+            }
+            if (result && result.ok === 1 && result.d) {
+                var list = viewLib.controllableDevices(result.d);
+                if (list.length > 0) {
+                    if (selection.deviceId) {
+                        that.stateTitle = 'No active playback';
+                        that.stateHint = 'Press Resume or open Playlists';
+                    } else {
+                        that.stateTitle = 'No active playback';
+                        that.stateHint = 'Choose a device in Devices, then press Resume';
+                    }
+                } else {
+                    that.stateTitle = 'Open Spotify on a device';
+                    that.stateHint = 'Start Spotify on your iPhone';
+                }
+                that.updateResumeButton();
+            }
+        });
     },
 
     clearPoll() {
@@ -302,11 +383,11 @@ export default {
                     return;
                 }
                 if (result && result.ok === 1 && result.d) {
-                    that.applySnapshot(result.d);
+                    that.applySnapshot(result.d, 'poll');
                 } else if (result && result.e === 'canceled') {
                     // Ignore superseded poll reads.
                 } else {
-                    that.applyError((result && result.e) || 'api');
+                    that.applyError((result && result.e) || 'api', 'poll');
                 }
             });
         });
@@ -379,7 +460,7 @@ export default {
         }
         if (result.ok === 1 && result.d) {
             this.busy = false;
-            this.applySnapshot(result.d);
+            this.applySnapshot(result.d, 'command');
             return;
         }
         var code = result.e || 'api';
@@ -387,11 +468,11 @@ export default {
         if (code === 'auth' || code === 'reauth' || code === 'denied' || code === 'unverified' ||
             code === 'disabled' || code === 'nosvc' || code === 'noop' || code === 'premium' ||
             code === 'nodevice' || code === 'quota') {
-            this.applyError(code);
+            this.applyError(code, 'command');
             return;
         }
         if (code === 'timeout' || code === 'send' || code === 'net') {
-            this.applyError('timeout');
+            this.applyError('timeout', 'command');
             return;
         }
         if (code === 'busy' || code === 'bad') {
@@ -399,7 +480,6 @@ export default {
             this.hintText = viewLib.shortError(code);
             return;
         }
-        // api/rate: keep the player visible, report the error and resync state before re-enabling.
         this.err = viewLib.shortError(code);
         this.hintText = viewLib.shortError(code);
         this.busy = true;
@@ -411,11 +491,11 @@ export default {
             }
             that.busy = false;
             if (refreshResult && refreshResult.ok === 1 && refreshResult.d) {
-                that.applySnapshot(refreshResult.d);
+                that.applySnapshot(refreshResult.d, 'state');
             } else if (refreshResult && refreshResult.e === 'canceled') {
                 // Ignore superseded refresh.
             } else {
-                that.applyError((refreshResult && refreshResult.e) || 'api');
+                that.applyError((refreshResult && refreshResult.e) || 'api', 'state');
             }
         });
     },
@@ -427,7 +507,7 @@ export default {
         this.busy = true;
         this.err = '';
         this.hintText = 'Sending...';
-        this.sendCommand(this.view.playing ? 'pause' : 'play', {});
+        this.sendCommand(this.view.playing ? 'pause' : 'play', this.deviceArgs({}));
     },
 
     doNext() {
@@ -437,7 +517,7 @@ export default {
         this.busy = true;
         this.err = '';
         this.hintText = 'Sending...';
-        this.sendCommand('next', {});
+        this.sendCommand('next', this.deviceArgs({}));
     },
 
     doPrev() {
@@ -447,7 +527,7 @@ export default {
         this.busy = true;
         this.err = '';
         this.hintText = 'Sending...';
-        this.sendCommand('prev', {});
+        this.sendCommand('prev', this.deviceArgs({}));
     },
 
     doLike() {
@@ -460,6 +540,16 @@ export default {
         this.sendCommand('like', { on: this.view.likeOn });
     },
 
+    doResume() {
+        if (this.busy || !this.companionReady || !this.visible || !selection.deviceId) {
+            return;
+        }
+        this.busy = true;
+        this.err = '';
+        this.stateHint = 'Sending...';
+        this.sendCommand('play', { d: selection.deviceId });
+    },
+
     openPlaylists() {
         if (!this.companionReady) {
             return;
@@ -467,6 +557,19 @@ export default {
         this.stopProgressTimer();
         try {
             router.replace({ uri: 'pages/playlists/playlists' });
+        } catch (e) {
+            this.setError('nav', e);
+        }
+    },
+
+    openDevices() {
+        if (!this.companionReady) {
+            return;
+        }
+        this.stopProgressTimer();
+        selection.returnUri = 'pages/player/player';
+        try {
+            router.replace({ uri: 'pages/devices/devices' });
         } catch (e) {
             this.setError('nav', e);
         }

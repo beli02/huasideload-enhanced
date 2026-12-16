@@ -204,47 +204,59 @@ final class SpotifyAPIClient {
 
     // MARK: - Player commands
 
-    func play(token: String, body: [String: Any]?, budget: SpotifyBudget) async throws {
-        _ = try await sendAPI(token: token, method: "PUT", path: "me/player/play", query: [],
+    private func playerQuery(_ items: [URLQueryItem], deviceID: String?) -> [URLQueryItem] {
+        var query = items
+        if let deviceID, !deviceID.isEmpty {
+            query.append(URLQueryItem(name: "device_id", value: deviceID))
+        }
+        return query
+    }
+
+    func play(token: String, body: [String: Any]?, budget: SpotifyBudget, deviceID: String? = nil) async throws {
+        _ = try await sendAPI(token: token, method: "PUT", path: "me/player/play",
+                              query: playerQuery([], deviceID: deviceID),
                               jsonBody: body, budget: budget)
     }
 
-    func pause(token: String, budget: SpotifyBudget) async throws {
-        _ = try await sendAPI(token: token, method: "PUT", path: "me/player/pause", query: [],
+    func pause(token: String, budget: SpotifyBudget, deviceID: String? = nil) async throws {
+        _ = try await sendAPI(token: token, method: "PUT", path: "me/player/pause",
+                              query: playerQuery([], deviceID: deviceID),
                               jsonBody: nil, budget: budget)
     }
 
-    func next(token: String, budget: SpotifyBudget) async throws {
-        _ = try await sendAPI(token: token, method: "POST", path: "me/player/next", query: [],
+    func next(token: String, budget: SpotifyBudget, deviceID: String? = nil) async throws {
+        _ = try await sendAPI(token: token, method: "POST", path: "me/player/next",
+                              query: playerQuery([], deviceID: deviceID),
                               jsonBody: nil, budget: budget)
     }
 
-    func previous(token: String, budget: SpotifyBudget) async throws {
-        _ = try await sendAPI(token: token, method: "POST", path: "me/player/previous", query: [],
+    func previous(token: String, budget: SpotifyBudget, deviceID: String? = nil) async throws {
+        _ = try await sendAPI(token: token, method: "POST", path: "me/player/previous",
+                              query: playerQuery([], deviceID: deviceID),
                               jsonBody: nil, budget: budget)
     }
 
-    func seek(token: String, positionMs: Int, budget: SpotifyBudget) async throws {
+    func seek(token: String, positionMs: Int, budget: SpotifyBudget, deviceID: String? = nil) async throws {
         _ = try await sendAPI(token: token, method: "PUT", path: "me/player/seek",
-                              query: [URLQueryItem(name: "position_ms", value: String(positionMs))],
+                              query: playerQuery([URLQueryItem(name: "position_ms", value: String(positionMs))], deviceID: deviceID),
                               jsonBody: nil, budget: budget)
     }
 
-    func setVolume(token: String, percent: Int, budget: SpotifyBudget) async throws {
+    func setVolume(token: String, percent: Int, budget: SpotifyBudget, deviceID: String? = nil) async throws {
         _ = try await sendAPI(token: token, method: "PUT", path: "me/player/volume",
-                              query: [URLQueryItem(name: "volume_percent", value: String(percent))],
+                              query: playerQuery([URLQueryItem(name: "volume_percent", value: String(percent))], deviceID: deviceID),
                               jsonBody: nil, budget: budget)
     }
 
-    func setShuffle(token: String, on: Bool, budget: SpotifyBudget) async throws {
+    func setShuffle(token: String, on: Bool, budget: SpotifyBudget, deviceID: String? = nil) async throws {
         _ = try await sendAPI(token: token, method: "PUT", path: "me/player/shuffle",
-                              query: [URLQueryItem(name: "state", value: on ? "true" : "false")],
+                              query: playerQuery([URLQueryItem(name: "state", value: on ? "true" : "false")], deviceID: deviceID),
                               jsonBody: nil, budget: budget)
     }
 
-    func setRepeat(token: String, mode: String, budget: SpotifyBudget) async throws {
+    func setRepeat(token: String, mode: String, budget: SpotifyBudget, deviceID: String? = nil) async throws {
         _ = try await sendAPI(token: token, method: "PUT", path: "me/player/repeat",
-                              query: [URLQueryItem(name: "state", value: mode)],
+                              query: playerQuery([URLQueryItem(name: "state", value: mode)], deviceID: deviceID),
                               jsonBody: nil, budget: budget)
     }
 

@@ -1,21 +1,22 @@
-/* Watch Fit 4 playlist tracks page. Fixed 466x466 canvas, explicit pixel sizes. */
+/* Watch Fit 4 playlist tracks page. Fixed 408x480 portrait viewport, 376px content. */
 .page {
-  width: 466px;
-  height: 466px;
+  width: 408px;
+  height: 480px;
   flex-direction: column;
   align-items: center;
   background-color: #0b0b0b;
 }
 
 .topbar {
-  width: 430px;
-  height: 36px;
+  width: 376px;
+  height: 34px;
   flex-direction: row;
   align-items: center;
+  margin-top: 4px;
 }
 
 .backbtn {
-  width: 94px;
+  width: 88px;
   height: 32px;
   border-radius: 10px;
   background-color: #1c1c1c;
@@ -29,7 +30,7 @@
 }
 
 .plname {
-  width: 328px;
+  width: 280px;
   height: 32px;
   font-size: 18px;
   color: #ffffff;
@@ -37,56 +38,56 @@
 }
 
 .smallbtn {
-  width: 86px;
+  width: 82px;
   height: 24px;
-  font-size: 16px;
+  font-size: 15px;
   color: #ffffff;
   text-align: center;
 }
 
 .playrow {
-  width: 430px;
-  height: 42px;
+  width: 376px;
+  height: 38px;
   flex-direction: row;
   align-items: center;
   margin-top: 2px;
 }
 
 .playbtn {
-  width: 430px;
-  height: 38px;
-  border-radius: 12px;
+  width: 376px;
+  height: 34px;
+  border-radius: 11px;
   background-color: #1db954;
   justify-content: center;
   align-items: center;
 }
 
 .playlabel {
-  width: 410px;
-  height: 28px;
-  font-size: 19px;
+  width: 356px;
+  height: 26px;
+  font-size: 18px;
   color: #0b0b0b;
   text-align: center;
 }
 
 .errline {
-  width: 430px;
+  width: 376px;
   height: 18px;
-  font-size: 14px;
+  font-size: 13px;
   color: #ff8a8a;
   text-align: center;
 }
 
 .list {
-  width: 430px;
-  height: 306px;
+  width: 376px;
+  height: 304px;
   flex-direction: column;
   align-items: center;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 
 .row {
-  width: 430px;
+  width: 376px;
   height: 36px;
   border-radius: 10px;
   background-color: #171717;
@@ -96,7 +97,7 @@
 }
 
 .rowlabel {
-  width: 410px;
+  width: 356px;
   height: 28px;
   font-size: 16px;
   color: #ffffff;
@@ -104,16 +105,16 @@
 }
 
 .statepanel {
-  width: 430px;
-  height: 306px;
+  width: 376px;
+  height: 304px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 
 .statetitle {
-  width: 420px;
+  width: 376px;
   height: 44px;
   font-size: 24px;
   color: #ffffff;
@@ -121,7 +122,7 @@
 }
 
 .statehint {
-  width: 420px;
+  width: 376px;
   height: 58px;
   font-size: 17px;
   color: #b3b3b3;
@@ -130,8 +131,8 @@
 }
 
 .statebtn {
-  width: 150px;
-  height: 42px;
+  width: 140px;
+  height: 40px;
   border-radius: 13px;
   background-color: #1c1c1c;
   justify-content: center;
@@ -140,16 +141,16 @@
 }
 
 .navrow {
-  width: 430px;
-  height: 44px;
+  width: 376px;
+  height: 42px;
   flex-direction: row;
   align-items: center;
   margin-top: 2px;
 }
 
 .navbtn {
-  width: 128px;
-  height: 38px;
+  width: 112px;
+  height: 36px;
   border-radius: 12px;
   background-color: #1c1c1c;
   justify-content: center;
@@ -157,15 +158,15 @@
 }
 
 .navlabel {
-  width: 120px;
+  width: 104px;
   height: 28px;
-  font-size: 18px;
+  font-size: 17px;
   color: #ffffff;
   text-align: center;
 }
 
 .pagelabel {
-  width: 174px;
+  width: 152px;
   height: 28px;
   font-size: 16px;
   color: #b3b3b3;
