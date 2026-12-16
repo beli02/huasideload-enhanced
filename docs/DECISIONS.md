@@ -76,3 +76,22 @@ Short, dated architectural/product decisions. The full reasoning lives in
   10-minute TTL and 128-entry bound. Completed commands return the cached result;
   in-flight duplicates join only in the same session/epoch; conflicting or
   unknown outcomes return `busy`; mutations are never auto-retried.
+
+## 2026-12-16 — C3 IPA delivery decisions
+
+- **D-012 — Keep the upstream version/build for the Phase 1 platform IPA.**
+  The delivered IPA keeps bundle ID `com.example.huasideload` and version
+  `1.5.3` build `14`, identical to the installed app and upstream, so Signulous
+  can install it over the existing app and retain container data/pairing where
+  signing permits. If Signulous/iOS refuses a same-version over-install in
+  Phase 2, the fix is a minimal build-number bump and rebuild, not deleting the
+  app. Release archive uses signing disabled and is packaged as
+  `Payload/HuaSideload.app` without any profile or secret.
+
+- **D-013 — First installable artifact is the unsigned platform IPA; no watch work yet.**
+  Phase 1 ends with `build/HuaSideload-1.5.3-platform-unsigned.ipa`
+  (SHA-256 `91a53a16eedfa29c422db14d5b3663b7562757d1d25639333122921affdd5a1c`),
+  validated Info.plist/background modes/no URL scheme/no secrets. The baseline
+  rollback IPA and the user's original IPA remain untouched. Physical install
+  verification belongs to C4/Phase 2; `companion.js` and watch changes stay out
+  of scope until Phase 3.

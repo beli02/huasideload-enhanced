@@ -9,8 +9,10 @@ actually happened.
 - Plan revision 2 approved with corrections.
 - **Checkpoint 1 (Phase 1A): baseline discovery and clean build — complete.**
 - **Checkpoint 2 (Phase 1B): companion platform — complete** (see below).
-- Next: **Checkpoint 3 (Phase 1C)** — package and validate the unsigned
-  Signulous IPA, deliver installation instructions.
+- **Checkpoint 3 (Phase 1C): Signulous-compatible unsigned IPA — complete**
+  (artifact delivered; user installation is Phase 2/C4).
+- Next: **Checkpoint 4 (Phase 2)** — install the IPA over the existing app and
+  verify existing functionality/pairing/UI on the physical iPhone.
 - No watch-side work and no Spotify work has started.
 
 ## Checkpoint 1 — discovery and baseline
@@ -250,3 +252,67 @@ was not rewritten.
 - Platform outbound path bypasses legacy send queue (see trade-off above).
 - C3 packages the IPA and validates Info.plist/signing/layout; C4 installs it
   over the existing app and checks preservation.
+
+## Checkpoint 3 — Signulous-compatible unsigned platform IPA
+
+### Build and packaging
+
+```bash
+./generate.sh
+xcodebuild -project HuaSideload.xcodeproj -scheme HuaSideload \
+  -configuration Release -sdk iphoneos \
+  -destination 'generic/platform=iOS' \
+  -archivePath build/HuaSideload-platform.xcarchive archive \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+# copy build/HuaSideload-platform.xcarchive/Products/Applications/HuaSideload.app
+# into build/ipa-platform/Payload/HuaSideload.app and zip Payload/ as the IPA
+```
+
+- Archive: `build/HuaSideload-platform.xcarchive` — **ARCHIVE SUCCEEDED**
+  (only the pre-existing `WatchLink.swift:1263` warning and the AppIntents
+  metadata-skipped notice).
+- Generated project includes all new platform files; XcodeGen still reports
+  bundle ID `com.example.huasideload`.
+- Delivered IPA:
+  `build/HuaSideload-1.5.3-platform-unsigned.ipa` (~2.4 MB)
+- SHA-256:
+  `91a53a16eedfa29c422db14d5b3663b7562757d1d25639333122921affdd5a1c`
+- Baseline rollback IPA remains unchanged:
+  `build/HuaSideload-1.5.3-baseline-unsigned.ipa`
+  (`6f7bc310684af697bccc4fda63866911c77c1da0a0452a35af02d229d9a209bd`).
+- Installation instructions: [`INSTALL_PLATFORM_IPA.md`](INSTALL_PLATFORM_IPA.md).
+
+### IPA validation (on Mac)
+
+| Check | Result |
+|---|---|
+| Zip layout | `Payload/HuaSideload.app` with exactly 10 entries (app binary, Info.plist, PkgInfo, assets, icons, two bundled `.hwt` faces) |
+| Bundle ID | `com.example.huasideload` — matches installed app and `Config/local.env` |
+| Version | `CFBundleShortVersionString 1.5.3`, `CFBundleVersion 14` — matches installed app / upstream |
+| Background modes | `UIBackgroundModes = [bluetooth-central, audio, voip]` preserved |
+| Usage string | `NSBluetoothAlwaysUsageDescription` present |
+| URL schemes | `CFBundleURLTypes` absent — correct: no URL scheme is added until Spotify/Phase 4 |
+| Minimum OS | 17.0, arm64 iPhone only |
+| Signing | `codesign`: “code object is not signed at all”; no `embedded.mobileprovision`, `_CodeSignature`, `SC_Info` |
+| Secrets/config | No `.env`, `.p12`, `.p7b`, `.cer`, `.csr`, password/secret/provisioning files; binary strings contain none of `HUASIDELOAD_TEAM_ID`, `HUASIDELOAD_BUNDLE_ID`, `SpotifyClientID`, `client_secret`, keystore password or `Config/local` |
+| Extension hook present | Built binary contains Objective-C class metadata `HuaSideloadPrivateFeatures` plus `PlatformFeature` / `Echo (diagnostics)` strings; `otool -ov` shows the class |
+| Tests | `swift test`: **131 tests, 0 failures** (re-run after final archive generation) |
+
+### Delivery / hand-off
+
+- Artifact path and SHA-256 delivered to the user with
+  [`INSTALL_PLATFORM_IPA.md`](INSTALL_PLATFORM_IPA.md); user performs Signulous
+  upload/sign/install in C4/Phase 2.
+- Do **not** uninstall the existing app or reset the watch; install over the
+  same bundle ID to preserve pairing and imported apps. If Signulous refuses the
+  same version, capture the error and stop (possible build-number bump in C4).
+- Rollback: upload the baseline IPA to Signulous and install over the same
+  bundle ID; record pairing/import/UI state afterward.
+- Post-Signulous signature, entitlements, URL scheme (Phase 4) and physical
+  behavior remain Phase 2/4 work.
+
+### Phase 1 status
+
+All three Phase 1 checkpoints (C1 baseline, C2 platform, C3 IPA) are complete.
+Stop here as instructed: **no `companion.js`, no watch app changes, no Spotify
+integration** have started.
