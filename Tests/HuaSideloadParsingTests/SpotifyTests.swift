@@ -52,6 +52,15 @@ struct RecordedHTTPRequest {
     let timeoutMillis: Int64
 }
 
+@MainActor
+final class RecordingServiceHost: CompanionServiceHost {
+    private(set) var lines: [String] = []
+
+    func log(_ kind: LogKind, _ text: @autoclosure () -> String) {
+        lines.append(text())
+    }
+}
+
 final class MockTransport: SpotifyHTTPTransport {
     var requests: [RecordedHTTPRequest] = []
     var handler: (RecordedHTTPRequest) async throws -> SpotifyHTTPResponse
@@ -1361,6 +1370,132 @@ final class SpotifyServiceTests: XCTestCase {
         XCTAssertTrue(SpotifyConfig.isValidDeviceID("dev-A_1:2"))
         XCTAssertFalse(SpotifyConfig.isValidDeviceID(""))
         XCTAssertFalse(SpotifyConfig.isValidDeviceID("has space"))
+    }
+
+    func testNoActiveDeviceRecoveryTransfersPlaybackAndReplaysExactSelectionOnce() async {
+        var playAttempts = 0
+        var devicePolls = 0
+        var transferBodies: [[String: Any]] = []
+        let fixture = makeServiceFixture { request in
+            if request.url.path.hasSuffix("/me/player/play") {
+                playAttempts += 1
+                if playAttempts == 1 {
+                    return errorResponse(status: 404, reason: "NO_ACTIVE_DEVICE", message: "No active device")
+                }
+                return emptyResponse(status: 204)
+            }
+            if request.url.path.hasSuffix("/me/player/devices") {
+                devicePolls += 1
+                return makeJSONResponse(["devices": [
+                    ["id": "dev123", "name": "iPhone", "type": "Smartphone",
+                     "is_active": devicePolls > 1, "is_restricted": false]
+                ]])
+            }
+            if request.url.path.hasSuffix("/me/player") && request.method == "PUT" {
+                let body = (try? JSONSerialization.jsonObject(with: request.body ?? Data())) as? [String: Any] ?? [:]
+                transferBodies.append(body)
+                return emptyResponse(status: 204)
+            }
+            if request.url.path.hasSuffix("/me/player") {
+                return makeJSONResponse(playbackJSON())
+            }
+            if request.url.path.hasSuffix("/me/library/contains") {
+                return makeJSONResponse([false])
+            }
+            return emptyResponse()
+        }
+        let (service, _, transport, store, _, _, clock) = fixture
+        seedValidTokens(store)
+        let host = RecordingServiceHost()
+        let suite = "SpotifyRecovery." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = ServiceRegistry(services: [service], defaults: defaults)
+        service.attach(host: host, registry: registry)
+        let ctx = { makeContext(clock: clock.clock, deadlineMillis: 7000) }
+
+        let result = await service.handle(request("play",
+                                                 args: ["u": "spotify:track:abc123", "d": "dev123"],
+                                                 cid: "recover01"), context: ctx())
+        XCTAssertTrue(result.isSuccess)
+        XCTAssertEqual(playAttempts, 2, "the exact selection is retried once after activation")
+        let plays = transport.requests(matchingPath: "/me/player/play")
+        XCTAssertEqual(plays.count, 2)
+        for play in plays {
+            XCTAssertEqual(queryValues(play.url)["device_id"], "dev123")
+            let body = (try? JSONSerialization.jsonObject(with: play.body ?? Data())) as? [String: Any]
+            XCTAssertEqual(body?["uris"] as? [String], ["spotify:track:abc123"])
+        }
+        XCTAssertEqual(transferBodies.count, 1, "Transfer Playback is called once")
+        XCTAssertEqual((transferBodies.first?["device_ids"] as? [String]), ["dev123"])
+        XCTAssertEqual(transferBodies.first?["play"] as? Bool, false)
+        XCTAssertTrue(host.lines.contains { $0.contains("status=404 reason=NO_ACTIVE_DEVICE") })
+        XCTAssertTrue(host.lines.contains { $0.contains("device=iPhone controllable=1 active=0") })
+        XCTAssertTrue(host.lines.contains { $0.contains("transfer=ok device=iPhone play=0") })
+        XCTAssertTrue(host.lines.contains { $0.contains("active=1 device=iPhone") })
+        XCTAssertTrue(host.lines.contains { $0.contains("retry=ok device=iPhone") })
+        XCTAssertGreaterThanOrEqual(devicePolls, 2)
+    }
+
+    func testNoActiveDeviceRecoveryStopsBeforeTransferWhenSelectedDeviceIsRestricted() async {
+        let fixture = makeServiceFixture { request in
+            if request.url.path.hasSuffix("/me/player/play") {
+                return errorResponse(status: 404, reason: "NO_ACTIVE_DEVICE", message: "No active device")
+            }
+            if request.url.path.hasSuffix("/me/player/devices") {
+                return makeJSONResponse(["devices": [
+                    ["id": "dev123", "name": "iPhone", "type": "Smartphone",
+                     "is_active": false, "is_restricted": true]
+                ]])
+            }
+            return emptyResponse()
+        }
+        let (service, _, transport, store, _, _, clock) = fixture
+        seedValidTokens(store)
+        let host = RecordingServiceHost()
+        let suite = "SpotifyRecovery." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = ServiceRegistry(services: [service], defaults: defaults)
+        service.attach(host: host, registry: registry)
+        let ctx = { makeContext(clock: clock.clock, deadlineMillis: 7000) }
+
+        let result = await service.handle(request("play",
+                                                 args: ["u": "spotify:track:abc123", "d": "dev123"],
+                                                 cid: "recover02"), context: ctx())
+        XCTAssertEqual(result.errorCode, .nodevice)
+        XCTAssertTrue(transport.requests(matchingPath: "/me/player/play").count == 1)
+        XCTAssertEqual(transport.requests.filter { $0.url.path.hasSuffix("/me/player") && $0.method == "PUT" }.count, 0)
+        XCTAssertTrue(host.lines.contains { $0.contains("device=iPhone controllable=0 active=0") })
+        XCTAssertTrue(host.lines.contains { $0.contains("recovery stopped: device_not_controllable device=iPhone") })
+    }
+
+    func testNoActiveDeviceRecoveryStopsWhenDeviceListCannotBeRead() async {
+        let fixture = makeServiceFixture { request in
+            if request.url.path.hasSuffix("/me/player/play") {
+                return errorResponse(status: 404, reason: "NO_ACTIVE_DEVICE", message: "No active device")
+            }
+            if request.url.path.hasSuffix("/me/player/devices") {
+                return errorResponse(status: 500)
+            }
+            return emptyResponse()
+        }
+        let (service, _, transport, store, _, _, clock) = fixture
+        seedValidTokens(store)
+        let host = RecordingServiceHost()
+        let suite = "SpotifyRecovery." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = ServiceRegistry(services: [service], defaults: defaults)
+        service.attach(host: host, registry: registry)
+        let ctx = { makeContext(clock: clock.clock, deadlineMillis: 7000) }
+
+        let result = await service.handle(request("play",
+                                                 args: ["u": "spotify:track:abc123", "d": "dev123"],
+                                                 cid: "recover03"), context: ctx())
+        XCTAssertEqual(result.errorCode, .api)
+        XCTAssertEqual(transport.requests(matchingPath: "/me/player/play").count, 1)
+        XCTAssertTrue(host.lines.contains { $0.contains("recovery stopped: devices_failed status=500 reason=SERVER_ERROR") })
     }
 
     func testCommandPostFetchFailureReturnsStaleOkAndNoMutationRetry() async {

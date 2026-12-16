@@ -257,6 +257,15 @@ final class SpotifyAPIClient {
                               jsonBody: body, budget: budget)
     }
 
+    // Spotify Connect "Transfer Playback": make the selected device active without starting
+    // playback. Used once when a watch-selected song hits NO_ACTIVE_DEVICE while the iPhone is
+    // still listed as controllable.
+    func transferPlayback(token: String, deviceID: String, play: Bool, budget: SpotifyBudget) async throws {
+        _ = try await sendAPI(token: token, method: "PUT", path: "me/player",
+                              query: [],
+                              jsonBody: ["device_ids": [deviceID], "play": play], budget: budget)
+    }
+
     func pause(token: String, budget: SpotifyBudget, deviceID: String? = nil) async throws {
         _ = try await sendAPI(token: token, method: "PUT", path: "me/player/pause",
                               query: playerQuery([], deviceID: deviceID),

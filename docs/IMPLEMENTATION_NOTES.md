@@ -34,6 +34,9 @@ actually happened.
   protection and measurement — complete in code, automated tests and
   documentation; physical Spotify deployment pending user registration/
   authorization** (see below).
+- **Checkpoint 10: idle-iPhone playback recovery — complete in code and
+  automated tests; test IPA built; physical hardware result pending** (see
+  below).
 
 ## Checkpoint 8 (C7) — Spotify authentication, adaptive service and watch player
 
@@ -504,6 +507,56 @@ Date: 2026-12-16. Targeted fixes from the physical 1.0.6 observations.
   playing on the phone; resume after 30 seconds paused; comfortably tap adjacent
   64px rows; verify header/footer clear rounded corners and Selected/Resume
   confirmation on device.
+
+## Checkpoint 10 — idle-iPhone playback recovery
+
+Date: 2026-12-16.
+
+**Problem:** after Spotify had been idle for 30 seconds with the iPhone locked,
+a song selected on the watch could fail with `404 NO_ACTIVE_DEVICE` even though
+the selected iPhone remained listed in Spotify Connect.
+
+**Recovery (phone service, one attempt per watch command):**
+
+1. Log the command failure with HTTP status and a sanitized Spotify reason.
+2. Fetch a fresh device list on the same request deadline and log whether the
+   selected device is present, controllable (not restricted) and active.
+3. If Spotify confirmed no active device and the selected iPhone is still
+   controllable, call **Transfer Playback** once:
+   `PUT /me/player` with `{"device_ids":[id],"play":false}`.
+4. Poll the device list within the existing 7 s request deadline until the
+   target reports `is_active`.
+5. Replay the exact original selection once with the same `device_id`
+   (`play` track/context/album or `playpl` playlist/offset). No other command
+   retry is added; router `cid` dedupe/serialization and the single attempt are
+   unchanged.
+6. If any step stops, log the stable stop reason: `devices_failed`,
+   `device_not_listed`, `device_not_controllable`, `transfer_failed`,
+   `target_not_active`, `active_check_failed` or `retry_failed`.
+
+**Log lines to send on failure** (HuaSideload activity log, filter `Spotify`):
+
+```text
+Spotify play failed: status=404 reason=NO_ACTIVE_DEVICE
+Spotify play recovery: device=iPhone controllable=1 active=0
+Spotify play recovery: transfer=ok device=iPhone play=0
+Spotify play recovery: active=1 device=iPhone polls=1
+Spotify play recovery: retry=ok device=iPhone
+Spotify play recovery stopped: <reason> ...
+Spotify play failed: code=<code> status=<status> reason=<reason>
+```
+
+**Validation:** `swift test` **182 tests, 0 failures** (3 new recovery tests:
+successful transfer/replay, restricted-device stop, device-list stop);
+`node tests/watch/run.mjs` **21 passed, 0 failed**. One test IPA:
+`build/HuaSideload-1.5.3-spotify-idle-recovery-unsigned.ipa` (SHA-256
+`acddeed408c2029524f341086cd5c859d806719c4701fadc0c42205f6b2fab9c`),
+Release archive succeeded, bundle `com.example.huasideload` 1.5.3.
+
+**Hardware pending:** Spotify idle ≥30 s + iPhone locked, then select a song on
+the watch; pass means that exact song starts without touching the phone. Keep
+the result pending until the user tests. Spotify Client ID/account authorization
+and the C7 grant-off/grant-on locked-iPhone permission check remain pending.
 
 ## Checkpoint 1 — discovery and baseline
 

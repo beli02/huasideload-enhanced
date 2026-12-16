@@ -341,23 +341,27 @@ final class SpotifyService: CompanionService, ObservableObject {
     private func handleDevices(context: ServiceContext, budget: SpotifyBudget) async -> ServicePayload {
         counters.deviceRequests += 1
         do {
-            let raw = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
-                try await api.fetchDevices(token: token, budget: requestBudget)
-            }
-            let summaries: [SpotifyDeviceSummary] = raw.map { dict in
-                let id = SpotifyPlaybackMapper.stringValue(dict["id"])
-                let name = SpotifyPlaybackMapper.nonEmptyString(dict["name"]) ?? "Device"
-                let type = SpotifyPlaybackMapper.stringValue(dict["type"])
-                let active = SpotifyPlaybackMapper.boolValue(dict["is_active"])
-                let restricted = SpotifyPlaybackMapper.boolValue(dict["is_restricted"])
-                return SpotifyDeviceSummary(id: id, name: name, type: type, isActive: active, isRestricted: restricted)
-            }
+            let summaries = try await fetchDeviceSummaries(budget: budget)
             return .ok(SpotifyPageEncoder.devicesData(summaries))
         } catch let error as SpotifyAPIError {
             return failurePayload(error, op: "devices")
         } catch {
             if Task.isCancelled { return .failure(code: .canceled) }
             return failurePayload(.network, op: "devices")
+        }
+    }
+
+    private func fetchDeviceSummaries(budget: SpotifyBudget) async throws -> [SpotifyDeviceSummary] {
+        let raw = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+            try await api.fetchDevices(token: token, budget: requestBudget)
+        }
+        return raw.map { dict in
+            let id = SpotifyPlaybackMapper.stringValue(dict["id"])
+            let name = SpotifyPlaybackMapper.nonEmptyString(dict["name"]) ?? "Device"
+            let type = SpotifyPlaybackMapper.stringValue(dict["type"])
+            let active = SpotifyPlaybackMapper.boolValue(dict["is_active"])
+            let restricted = SpotifyPlaybackMapper.boolValue(dict["is_restricted"])
+            return SpotifyDeviceSummary(id: id, name: name, type: type, isActive: active, isRestricted: restricted)
         }
     }
 
@@ -563,9 +567,7 @@ final class SpotifyService: CompanionService, ObservableObject {
                     if offset > 0 { value["offset"] = ["position": offset] }
                     body = value
                 }
-                _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
-                    try await api.play(token: token, body: body, budget: requestBudget, deviceID: deviceID)
-                }
+                try await playWithRecovery(op: "play", body: body, deviceID: deviceID, budget: budget)
 
             case "pause":
                 _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
@@ -656,9 +658,7 @@ final class SpotifyService: CompanionService, ObservableObject {
                 guard offset >= 0 else { throw SpotifyAPIError.badArguments }
                 var body: [String: Any] = ["context_uri": uri]
                 if offset > 0 { body["offset"] = ["position": offset] }
-                _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
-                    try await api.play(token: token, body: body, budget: requestBudget, deviceID: deviceID)
-                }
+                try await playWithRecovery(op: "playpl", body: body, deviceID: deviceID, budget: budget)
 
             default:
                 return .failure(code: .noop)
@@ -672,6 +672,131 @@ final class SpotifyService: CompanionService, ObservableObject {
             if Task.isCancelled { return .failure(code: .canceled) }
             return failurePayload(.network, op: op)
         }
+    }
+
+    // A watch-selected song can fail with NO_ACTIVE_DEVICE even though the selected iPhone is
+    // still listed (for example after Spotify has been idle and the phone is locked). Recover
+    // once: confirm the target is still controllable, transfer playback without starting it,
+    // wait for the target to become active, then send the exact original selection once.
+    private func playWithRecovery(op: String, body: [String: Any]?, deviceID: String?, budget: SpotifyBudget) async throws {
+        do {
+            try await sendPlay(body: body, deviceID: deviceID, budget: budget)
+        } catch SpotifyAPIError.noDevice {
+            guard let deviceID else { throw SpotifyAPIError.noDevice }
+            try await recoverNoActiveDevice(op: op, body: body, deviceID: deviceID, budget: budget)
+        }
+    }
+
+    private func sendPlay(body: [String: Any]?, deviceID: String?, budget: SpotifyBudget) async throws {
+        _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+            try await api.play(token: token, body: body, budget: requestBudget, deviceID: deviceID)
+        }
+    }
+
+    private func recoverNoActiveDevice(op: String, body: [String: Any]?, deviceID: String, budget: SpotifyBudget) async throws {
+        host?.log(.info, "Spotify \(op) failed: status=404 reason=NO_ACTIVE_DEVICE")
+        let devices: [SpotifyDeviceSummary]
+        do {
+            devices = try await fetchDeviceSummaries(budget: budget)
+        } catch let error as SpotifyAPIError {
+            host?.log(.info, "Spotify \(op) recovery stopped: devices_failed \(failureDiagnostics(error))")
+            throw error
+        } catch {
+            host?.log(.info, "Spotify \(op) recovery stopped: devices_failed status=- reason=NETWORK")
+            throw SpotifyAPIError.network
+        }
+
+        guard let target = devices.first(where: { $0.id == deviceID }) else {
+            host?.log(.info, "Spotify \(op) recovery stopped: device_not_listed device=selected")
+            throw SpotifyAPIError.noDevice
+        }
+        let name = sanitizeLogToken(target.name, fallback: "device")
+        host?.log(.info, "Spotify \(op) recovery: device=\(name) controllable=\(target.isRestricted ? 0 : 1) active=\(target.isActive ? 1 : 0)")
+        guard !target.isRestricted else {
+            host?.log(.info, "Spotify \(op) recovery stopped: device_not_controllable device=\(name)")
+            throw SpotifyAPIError.noDevice
+        }
+
+        do {
+            _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                try await api.transferPlayback(token: token, deviceID: deviceID, play: false, budget: requestBudget)
+            }
+        } catch let error as SpotifyAPIError {
+            host?.log(.info, "Spotify \(op) recovery stopped: transfer_failed \(failureDiagnostics(error))")
+            throw error
+        } catch {
+            host?.log(.info, "Spotify \(op) recovery stopped: transfer_failed status=- reason=NETWORK")
+            throw SpotifyAPIError.network
+        }
+        host?.log(.info, "Spotify \(op) recovery: transfer=ok device=\(name) play=0")
+
+        switch await confirmActiveDevice(deviceID: deviceID, budget: budget) {
+        case .active(let polls):
+            host?.log(.info, "Spotify \(op) recovery: active=1 device=\(name) polls=\(polls)")
+        case .timedOut(let polls):
+            host?.log(.info, "Spotify \(op) recovery stopped: target_not_active device=\(name) polls=\(polls)")
+            throw SpotifyAPIError.timeout
+        case .failed(let error):
+            host?.log(.info, "Spotify \(op) recovery stopped: active_check_failed \(failureDiagnostics(error))")
+            throw error
+        }
+
+        do {
+            try await sendPlay(body: body, deviceID: deviceID, budget: budget)
+        } catch let error as SpotifyAPIError {
+            host?.log(.info, "Spotify \(op) recovery stopped: retry_failed \(failureDiagnostics(error))")
+            throw error
+        } catch {
+            host?.log(.info, "Spotify \(op) recovery stopped: retry_failed status=- reason=NETWORK")
+            throw SpotifyAPIError.network
+        }
+        host?.log(.info, "Spotify \(op) recovery: retry=ok device=\(name)")
+    }
+
+    private enum ActivationCheck {
+        case active(polls: Int)
+        case timedOut(polls: Int)
+        case failed(SpotifyAPIError)
+    }
+
+    private func confirmActiveDevice(deviceID: String, budget: SpotifyBudget) async -> ActivationCheck {
+        var polls = 0
+        while true {
+            do {
+                let devices = try await fetchDeviceSummaries(budget: budget)
+                polls += 1
+                if devices.first(where: { $0.id == deviceID })?.isActive == true {
+                    return .active(polls: polls)
+                }
+            } catch let error as SpotifyAPIError {
+                return .failed(error)
+            } catch {
+                if Task.isCancelled { return .failed(.canceled) }
+                return .failed(.network)
+            }
+            let remaining = budget.remaining()
+            if remaining < 500 || polls >= 25 { return .timedOut(polls: polls) }
+            do {
+                try await budget.clock.sleep(min(300, max(1, remaining - 350)))
+            } catch {
+                return .failed(Task.isCancelled ? .canceled : .timeout)
+            }
+        }
+    }
+
+    private func sanitizeLogToken(_ raw: String?, fallback: String = "-") -> String {
+        guard let raw, !raw.isEmpty else { return fallback }
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
+        let scalars = raw.unicodeScalars.map { scalar -> Character in
+            allowed.contains(scalar) ? Character(String(scalar)) : "_"
+        }
+        let text = String(scalars.prefix(72))
+        return text.isEmpty ? fallback : text
+    }
+
+    private func failureDiagnostics(_ error: SpotifyAPIError) -> String {
+        let status = error.diagnosticStatus.map(String.init) ?? "-"
+        return "status=\(status) reason=\(sanitizeLogToken(error.diagnosticReason, fallback: "UNKNOWN"))"
     }
 
     private func postCommandSnapshot(context: ServiceContext, budget: SpotifyBudget) async -> ServicePayload {
@@ -725,7 +850,7 @@ final class SpotifyService: CompanionService, ObservableObject {
     private func failurePayload(_ error: SpotifyAPIError, op: String) -> ServicePayload {
         let code = error.serviceCode
         if code != .canceled { counters.error += 1 }
-        host?.log(.info, "Spotify \(op) failed: \(code.rawValue)")
+        host?.log(.info, "Spotify \(op) failed: code=\(code.rawValue) \(failureDiagnostics(error))")
         return .failure(code: code)
     }
 

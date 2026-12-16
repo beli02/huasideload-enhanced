@@ -324,3 +324,15 @@ Short, dated architectural/product decisions. The full reasoning lives in
   list, Spotify command rejection and phone timeout have distinct UI states.
   Track lists use 4×64px tappable two-line rows and backend pages of 4;
   Now Playing header/footer inset to 360px content / 14px top margin.
+
+## 2026-12-16 — Idle iPhone playback recovery decision
+
+- **D-033 — Recover `NO_ACTIVE_DEVICE` once by transferring playback to the
+  already-selected iPhone, then replay the exact selection.** A watch-selected
+  play/playpl that fails with `NO_ACTIVE_DEVICE` first logs diagnostics, then
+  re-fetches devices on the same request deadline. Only if the selected device
+  is still listed and not restricted does the service call Transfer Playback
+  once (`PUT /me/player`, `device_ids`, `play:false`), wait for `is_active`,
+  and resend the original command once with the same `device_id`. No retry is
+  added to other commands; router `cid` dedupe and one-in-flight mutation
+  semantics stay unchanged. Every stop point has a stable log token.

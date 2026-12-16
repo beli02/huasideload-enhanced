@@ -45,6 +45,41 @@ enum SpotifyAPIError: Error, Equatable {
         default: return false
         }
     }
+
+    // Diagnostics deliberately contain only status/reason metadata, never tokens, bodies or
+    // user content. The service sanitizes the reason again before logging it.
+    var diagnosticStatus: Int? {
+        switch self {
+        case .noDevice: return 404
+        case .premium: return 403
+        case .unauthorized: return 401
+        case .rate, .quota: return 429
+        case .server(let status): return status
+        case .api(let status, _): return status
+        default: return nil
+        }
+    }
+
+    var diagnosticReason: String? {
+        switch self {
+        case .noDevice: return "NO_ACTIVE_DEVICE"
+        case .premium: return "PREMIUM_REQUIRED"
+        case .unauthorized: return "UNAUTHORIZED"
+        case .invalidGrant: return "INVALID_GRANT"
+        case .invalidClient: return "INVALID_CLIENT"
+        case .rate: return "RATE_LIMITED"
+        case .quota: return "QUOTA_EXCEEDED"
+        case .network: return "NETWORK"
+        case .timeout: return "TIMEOUT"
+        case .canceled: return "CANCELED"
+        case .server: return "SERVER_ERROR"
+        case .api(_, let reason): return reason
+        case .badArguments: return "BAD_ARGUMENTS"
+        case .tooBig: return "TOO_BIG"
+        case .noVolume: return "NO_VOLUME"
+        case .auth: return "AUTH_REQUIRED"
+        }
+    }
 }
 
 // One shared deadline budget for every inner Spotify phase (token refresh, HTTP request,
