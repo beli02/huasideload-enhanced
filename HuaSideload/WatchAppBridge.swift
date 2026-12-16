@@ -48,6 +48,12 @@ final class WatchAppBridge {
             log(.error, L("Unreadable message from a watch app: ", "Saat uygulamasından anlaşılmayan mesaj: ") + String(decoding: data.prefix(120), as: UTF8.self))
             return
         }
+        // Platform protocol frames have an exact UTF-8 byte ceiling. Only these messages are
+        // rejected here; legacy feature messages keep their previous lenient behaviour.
+        if json["svc"] != nil, data.count > Self.maxMessageBytes {
+            log(.error, "Watch app platform message from \(source) is \(data.count) bytes; limit \(Self.maxMessageBytes)")
+            return
+        }
         lastContact = Date()
         onMessage?(json)
     }
@@ -103,12 +109,28 @@ final class WatchAppBridge {
         await queue?.value
     }
 
+    // Platform response path: the router has already serialized and byte-checked the frame.
+    // It is sent directly (platform responses are serialized by the router) with only the
+    // remaining request budget as the P2P wait, so a platform send cannot outlive its deadline.
+    // Legacy send(_:) above keeps its existing queue and 5 s default unchanged.
+    func sendPlatformData(_ data: Data, timeout: TimeInterval) async -> Bool {
+        guard data.count <= Self.maxMessageBytes else {
+            log(.error, "Platform response is \(data.count) bytes; limit \(Self.maxMessageBytes)")
+            return false
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            log(.error, "Platform response is not a JSON object")
+            return false
+        }
+        return await deliver(Array(data), type: json["t"] as? String ?? "res", timeout: max(0.001, timeout))
+    }
+
     @discardableResult
-    private func deliver(_ data: [UInt8], type: String) async -> Bool {
+    private func deliver(_ data: [UInt8], type: String, timeout: Double = 5) async -> Bool {
         do {
             let reply = try await session.p2p(kind: P2P.Kind.data, source: Self.phonePackage, destination: watchPackage,
                                               sourceFingerprint: Self.phoneFingerprint, destinationFingerprint: watchFingerprint,
-                                              data: data)
+                                              data: data, timeout: timeout)
             if let code = reply.code, code != P2P.Code.ok {
                 log(.error, String(format: L("The watch app refused message '%@': 0x%X", "Saat uygulaması '%@' mesajını reddetti: 0x%X"), type, code))
                 return false

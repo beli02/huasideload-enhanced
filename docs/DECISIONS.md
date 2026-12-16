@@ -33,3 +33,46 @@ Short, dated architectural/product decisions. The full reasoning lives in
   `docs/PLATFORM_PLAN.md`, this decision log and `docs/IMPLEMENTATION_NOTES.md`
   are committed so checkpoint context survives DCP compression and is available
   to future sessions.
+
+## 2026-12-16 — C2 platform decisions
+
+- **D-006 — Phase 1 identity verification fails closed.**
+  `InstalledAppIdentityVerifier` knows installed packages but never treats that
+  as proof of the sender: every package is `.unverified` or `.unknown`, so all
+  `perApp` services return `unverified` until the device-verified identity source
+  is implemented and validated in Phase 3 (C6). Tests use an injected verifier
+  with synthetic verified identities. A package name alone never grants access.
+
+- **D-007 — Grants bind to package + certificate fingerprint, default deny.**
+  `PermissionStore` keys grants by `package|certificateFingerprint|service` in
+  UserDefaults. A changed certificate is a different identity; revoke-all clears
+  every service for that identity. Only Echo diagnostics is `open`; every real
+  service must declare `perApp`.
+
+- **D-008 — One monotonic millisecond clock abstraction.**
+  `PlatformClock` (live `DispatchTime` uptime + cancellable sleep) and
+  `ServiceDeadline` keep deadlines testable without sleeps where possible. The
+  router clamps `dl` to 7000 ms, cancels the service task at the deadline, and
+  suppresses any response after it. Tests use short live sleeps only for real
+  in-flight timeout/cancellation behaviour.
+
+- **D-009 — Platform sends are additive and bounded in `WatchAppBridge`.**
+  The existing legacy `send`/`sendBatch` queue and default 5 s P2P waits are
+  untouched. Platform responses use a new `sendPlatformData(_:timeout:)` path
+  with the remaining budget; inbound platform messages with `svc` are rejected
+  at >1000 raw bytes before parsing. This is the only shared messaging-file
+  change in C2 and is documented in `IMPLEMENTATION_NOTES.md`; platform
+  responses may interleave with an in-flight legacy P2P send because each JSON
+  frame is independent and P2P sequence correlation is handled by HuaweiSession.
+
+- **D-010 — Adaptive poll policy is pure and owned by the phone response, not a timer.**
+  `AdaptivePollPolicy.nextDelayMillis` is implemented and tested in C2 for
+  reuse by Phase 4. The phone holds no polling timer; the watch schedules the
+  next request from `nx`. Paused/quota yield 0; playing backs off 10→15→22.5→30 s
+  with track-end clamping; transient failures back off 5/10/20/60 s.
+
+- **D-011 — Router dedupe is scoped by verified identity and service.**
+  Key is `(verified package, certificate fingerprint, service, cid)` with a
+  10-minute TTL and 128-entry bound. Completed commands return the cached result;
+  in-flight duplicates join only in the same session/epoch; conflicting or
+  unknown outcomes return `busy`; mutations are never auto-retried.

@@ -8,8 +8,9 @@ actually happened.
 
 - Plan revision 2 approved with corrections.
 - **Checkpoint 1 (Phase 1A): baseline discovery and clean build — complete.**
-- Next: **Checkpoint 2 (Phase 1B)** — companion platform, permissions,
-  protocol safety, `EchoService`, unit tests. Do not start until prompted.
+- **Checkpoint 2 (Phase 1B): companion platform — complete** (see below).
+- Next: **Checkpoint 3 (Phase 1C)** — package and validate the unsigned
+  Signulous IPA, deliver installation instructions.
 - No watch-side work and no Spotify work has started.
 
 ## Checkpoint 1 — discovery and baseline
@@ -143,3 +144,109 @@ ignored outputs.
 | 2026-12-16 | C1 | Unsigned Release archive | Pass — ARCHIVE SUCCEEDED |
 | 2026-12-16 | C1 | IPA packaging/plist/signing inspection | Pass — unsigned, expected bundle ID/background modes, no profile |
 | 2026-12-16 | C1 | Existing app discovery on iPhone | Pass — `com.example.huasideload` 1.5.3 (14) |
+
+## Checkpoint 2 — companion platform and EchoService
+
+### What was added
+
+All architecture code is additive; the existing BLE, pairing, encryption, file
+upload, notifications, health, music, speaker, installation and UI layout code
+was not rewritten.
+
+| File | Role |
+|---|---|
+| `HuaSideload/Platform/PlatformTypes.swift` | `ServiceAccess`, `ServiceErrorCode`, `ServicePayload`, `ServiceRequest`, `ServiceContext`, `CompanionService`, `CompanionServiceHost`, monotonic millisecond `PlatformClock` / `ServiceDeadline`. Pure Foundation. |
+| `HuaSideload/Platform/PlatformIdentity.swift` | `VerifiedAppIdentity` (`package` + `certificateFingerprint`), `AppIdentityStatus`, injectable `AppIdentityVerifier`, and the Phase 1 `InstalledAppIdentityVerifier` that reports every package as unverified/unknown (fail closed). |
+| `HuaSideload/Platform/PermissionStore.swift` | Persistent per-app grants keyed by `package|certificateFingerprint|service`; default deny for `perApp`; open services always allowed; revoke-all per identity. |
+| `HuaSideload/Platform/ServiceRegistry.swift` | Registered services, persisted global enable/disable, status listing, connection-lost fan-out. |
+| `HuaSideload/Platform/ProtocolCodec.swift` | Sorted compact JSON encoding, exact UTF-8 byte checks at 1000, response/error envelopes, `too_big` fallback, UTF-8 scalar-safe truncation, ID/deadline validation helpers. |
+| `HuaSideload/Platform/ServiceRouter.swift` | Envelope validation, access control, session retirement/stale rejection, connection epoch cancellation, bounded inbox (8), single-flight reads, command superseding reads, per-identity `(package, fingerprint, service, cid)` dedupe with completed/in-flight/unknown states, deadline watchdog with task cancellation, late-response suppression, bounded outbound send. |
+| `HuaSideload/Platform/AdaptivePollPolicy.swift` | Pure `nx` policy: paused/quota → 0; playing 10 s → 15 s → 22.5 s → 30 s cap; track-end clamp; reset on user/track change; transient 5/10/20/60 s backoff; Retry-After clamp. No phone timer. |
+| `HuaSideload/Platform/PlatformFeature.swift` | One `WatchFeature` plugged in through the existing `@objc(HuaSideloadPrivateFeatures)` `WatchFeatureProvider` hook; owns registry/router, forwards logs and bounded platform sends, provides settings section. |
+| `HuaSideload/Platform/PlatformSettingsView.swift` | Additive section inside the existing Features list using existing Section/Toggle style: service enable/status and per-app permissions (explicitly shows that no app is verified yet; sensitive services stay blocked). |
+| `HuaSideload/Services/Echo/EchoService.swift` | Open diagnostic service (`ping`, `fail`, `slow` ≤ 3000 ms, `batch`) used for protocol tests; no network/tokens/files. |
+| `Tests/HuaSideloadParsingTests/PlatformTests.swift` | 34 router/permission/protocol/deadline/queue/dedupe tests. |
+| `Tests/HuaSideloadParsingTests/AdaptivePollPolicyTests.swift` | 7 pure adaptive-policy tests. |
+
+### Shared upstream files touched (kept minimal)
+
+- `Package.swift` — added the new pure Swift files to the parser/test target.
+- `HuaSideload/WatchAppBridge.swift` — two additive platform-only changes:
+  1. Inbound messages that carry `"svc"` are rejected when raw P2P bytes exceed
+     1000; legacy feature messages keep their previous behaviour.
+  2. New `sendPlatformData(_:timeout:)` sends an already-serialized, size-checked
+     platform response directly with the remaining request budget as the P2P
+     wait; private `deliver` gained a defaulted `timeout: Double = 5` so legacy
+     callers are unchanged. Platform responses are serialized by the router;
+     this path intentionally does not sit behind the legacy `send` queue. The
+     legacy queue/batch behaviour is unchanged. Recorded as a trade-off: if a
+     legacy feature is mid-send, a platform response may interleave on P2P (each
+     JSON frame is independent and P2P sequence numbers are managed by
+     `HuaweiSession`).
+- All other additions are new files under `HuaSideload/Platform/` and
+  `HuaSideload/Services/Echo/`. No changes to `WatchLink.swift`, `WatchFeature.swift`,
+  `HelloFeature.swift`, `HuaweiSession.swift`, `ContentView.swift`, `project.yml`,
+  or existing feature files.
+
+### Behaviour and invariants implemented
+
+- **Extension point:** `WatchFeatures.load()` still returns `HelloFeature` first;
+  `PlatformFeature` is appended via the existing runtime class lookup. Legacy
+  `{"t":"hello"}` has no `svc` and is left untouched (tested).
+- **Fail-closed identity:** package names are routing metadata only. In Phase 1
+  the installed-app verifier returns `.unverified`/`.unknown` for every package,
+  so a per-app service returns `unverified` even if someone manually created a
+  grant. Unit tests use a synthetic verified identity to exercise the positive
+  path. The real device-verified identity source is the Phase 3 task.
+- **Permissions:** default deny; grants bind to the certificate fingerprint;
+  a changed certificate is a different identity; revoking clears all services
+  for that identity; open Echo needs no grant.
+- **UTF-8 size:** the final request/response is encoded with sorted compact JSON
+  and checked with `Data.count` (the encoded UTF-8 bytes), not character count.
+  A 1000-byte request is accepted, 1001-byte and multibyte-over-limit requests
+  are rejected as `too_big`; oversized service results are replaced by a small
+  `too_big` error. Inbound raw platform bytes are also checked in the bridge.
+  Trade-off: the router's dictionary re-encoding fallback cannot see extra raw
+  whitespace that a hand-crafted sender added before parsing; the bridge check
+  covers real P2P traffic.
+- **Deadlines:** every request gets `deadline = monotonic now + min(dl, 7000)`;
+  `dl <= 0` returns `timeout`; the watchdog cancels the service task; no
+  response is sent after the phone deadline. `slow`/cancellation tests use
+  cooperative `Task.sleep`; a non-cooperative service is still cut off from the
+  caller at the deadline (its detached task may finish later but cannot send).
+- **Sessions/reconnect:** a new `sid` retires the previous one, cancels its
+  tasks and rejects delayed old requests as `stale`; `connectionLost()` bumps
+  the epoch, cancels tasks, clears page/session/read state, and refuses old-epoch
+  results. Manual grants, service enable flags and completed-command dedupe
+  records survive reconnect.
+- **Commands:** mutating ops require `cid`; commands are serialized and a
+  conflicting command returns `busy`; duplicate same `cid` returns the cached
+  completed result, joins an in-flight command in the same session, or returns
+  `busy` for unknown/other-epoch outcomes; timed-out/cancelled mutations are
+  recorded as `unknown` and never re-executed. Completed dedupe is bounded
+  (TTL 10 min, max 128 records, pruned on command traffic).
+- **Reads:** identical concurrent reads join a single-flight task; a command
+  supersedes and cancels in-flight reads; superseded reads send nothing.
+- **Inbox:** capacity 8 concurrent requests per package; the ninth returns
+  `busy` without dispatch.
+- **Settings UI:** one extra section appears under the existing Features list;
+  existing screens/tabs/appearance are otherwise unchanged.
+
+### Validation
+
+- `swift test`: **131 tests, 0 failures** — 90 pre-existing upstream tests plus
+  34 new `PlatformTests` and 7 `AdaptivePollPolicyTests`.
+- Regenerated Xcode project with `./generate.sh`; app Release archive for
+  `generic/platform=iOS` with signing disabled: **ARCHIVE SUCCEEDED** (only the
+  pre-existing `WatchLink.swift:1263` capture warning plus the AppIntents
+  metadata-skipped notice).
+- No phone or watch was modified in Checkpoint 2; physical verification remains
+  Phase 2/3.
+
+### Open items
+
+- Real device identity verification (fingerprint TLVs / authenticated source)
+  is not wired yet; sensitive services remain unavailable by design until C6.
+- Platform outbound path bypasses legacy send queue (see trade-off above).
+- C3 packages the IPA and validates Info.plist/signing/layout; C4 installs it
+  over the existing app and checks preservation.
