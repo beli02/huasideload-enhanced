@@ -52,6 +52,10 @@
       <div class="likebtn" onclick="doLike">
         <text class="bottomlabel" style="color: {{likeColor}};">{{likeLabel}}</text>
       </div>
+      <div class="gap12"></div>
+      <div class="listsbtn" onclick="openPlaylists">
+        <text class="bottomlabel">Playlists</text>
+      </div>
     </div>
 
     <text class="hintline">{{hintText}}</text>
@@ -63,6 +67,10 @@
     <div class="statebuttons">
       <div class="statebtn" onclick="doRefresh">
         <text class="smallbtn">Retry</text>
+      </div>
+      <div class="gap12"></div>
+      <div class="statebtn" onclick="openPlaylists">
+        <text class="smallbtn">Playlists</text>
       </div>
     </div>
     <text class="statefoot">{{err}}</text>

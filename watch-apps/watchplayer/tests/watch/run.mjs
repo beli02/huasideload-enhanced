@@ -793,6 +793,83 @@ test('Spotify watch flow: enter, adaptive poll schedule, command cid, error and 
     }
 });
 
+test('Spotify playlist browsing and playpl flow handle editorial 404 separately', async () => {
+    const { engine, state } = makeEngine();
+    const { companion, dir } = await loadCompanion(engine);
+    const { view: viewLib, dir: viewDir } = await loadSpotifyView();
+    try {
+        state.onSend = () => ({ respondWith: { ok: 1, d: { m: 'ready' } } });
+        await startCompanion(companion);
+        companion.openSession();
+        const snapshot = {
+            p: 1, ti: 'Playlist Track', ar: 'Artist', du: 180_000, po: 0, vo: 50,
+            dv: 'iPhone', xp: 1, av: 1, no: 0, ad: 0, lk: 0, x: 0, st: 0, nx: 10_000
+        };
+        state.onSend = msg => {
+            if (msg.svc === 'sp' && msg.op === 'pls') {
+                return { respondWith: { ok: 1, d: {
+                    it: [{ i: 'pl1', n: 'Road Trip' }, { i: 'ed1', n: 'Editorial Mix' }],
+                    mr: 1, off: msg.a.off || 0
+                } } };
+            }
+            if (msg.svc === 'sp' && msg.op === 'pli') {
+                if (msg.a.id === 'ed1') {
+                    return { respondWith: { ok: 0, e: 'api' } };
+                }
+                return { respondWith: { ok: 1, d: {
+                    it: [
+                        { i: 't1', n: 'First Song', a: 'Artist A' },
+                        { i: '', n: 'Unavailable', a: '' }
+                    ],
+                    mr: 0, off: msg.a.off || 0
+                } } };
+            }
+            if (msg.svc === 'sp' && msg.op === 'playpl') {
+                return { respondWith: { ok: 1, d: snapshot } };
+            }
+            return { respondWith: { ok: 1, d: {} } };
+        };
+
+        const pls = await new Promise(resolve => companion.request('sp', 'pls', { off: 0 }, resolve, { budget: 6000 }));
+        assert.equal(pls.ok, 1);
+        const plsFrame = frameOf(state.sent, 0);
+        assert.equal(plsFrame.op, 'pls');
+        assert.equal(plsFrame.dl, 5000);
+        assert.deepEqual(plsFrame.a, { off: 0 });
+        assert.equal(viewLib.pageItems(pls.d).length, 2);
+        assert.equal(viewLib.pageHasMore(pls.d), true);
+
+        const pli = await new Promise(resolve => companion.request('sp', 'pli', { id: 'pl1', off: 0 }, resolve, { budget: 6000 }));
+        assert.equal(pli.ok, 1);
+        const rows = viewLib.pageItems(pli.d);
+        assert.equal(rows.length, 2);
+        assert.equal(viewLib.trackLabel(rows[0].n, rows[0].a), 'First Song - Artist A');
+        assert.equal(viewLib.trackLabel(rows[1].n, rows[1].a), 'Unavailable');
+        const pliFrame = frameOf(state.sent, 1);
+        assert.equal(pliFrame.op, 'pli');
+        assert.deepEqual(pliFrame.a, { id: 'pl1', off: 0 });
+
+        // Editorial playlist items 404: browsing shows an API error, but playback stays independent.
+        const editorial = await new Promise(resolve => companion.request('sp', 'pli', { id: 'ed1', off: 0 }, resolve, { budget: 6000 }));
+        assert.equal(editorial.ok, 0);
+        assert.equal(editorial.e, 'api');
+        assert.equal(viewLib.errorView(editorial.e).stateTitle, 'Spotify error');
+
+        const played = await new Promise(resolve => companion.command('sp', 'playpl', { u: 'spotify:playlist:pl1', off: 3 }, resolve, { budget: 8000 }));
+        assert.equal(played.ok, 1);
+        const playFrame = frameOf(state.sent, state.sent.length - 1);
+        assert.equal(playFrame.op, 'playpl');
+        assert.equal(playFrame.dl, 7000);
+        assert.ok(playFrame.cid);
+        assert.deepEqual(playFrame.a, { u: 'spotify:playlist:pl1', off: 3 });
+        assert.equal(viewLib.snapshotView(played.d, 1000).mode, 'ready');
+    } finally {
+        companion.end();
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(viewDir, { recursive: true, force: true });
+    }
+});
+
 function assertEqualsNumber(actual, expected) {
     assert.ok(Math.abs(actual - expected) < 0.001, actual + ' !== ' + expected);
 }

@@ -25,7 +25,7 @@ struct SpotifyUsageCounters: Equatable {
 // Reads are single-flighted, commands are deduplicated by the router `cid`, and every
 // network phase shares the request's remaining monotonic deadline.
 @MainActor
-final class SpotifyService: CompanionService {
+final class SpotifyService: CompanionService, ObservableObject {
     let id = "sp"
     let displayName = "Spotify"
     let access: ServiceAccess = .perApp
@@ -35,7 +35,7 @@ final class SpotifyService: CompanionService {
     let auth: SpotifyAuthManager
     let api: SpotifyAPIClient
     let tracker: SpotifyPollTracker
-    private(set) var counters = SpotifyUsageCounters()
+    @Published private(set) var counters = SpotifyUsageCounters()
 
     private weak var host: CompanionServiceHost?
     private weak var registry: ServiceRegistry?

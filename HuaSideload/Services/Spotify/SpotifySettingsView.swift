@@ -3,7 +3,7 @@ import SwiftUI
 // Additive Spotify account section inside the existing Features list. No tokens or secrets are
 // displayed; sign-in/sign-out are user actions on the phone and the watch stays token-free.
 struct SpotifySettingsView: View {
-    let service: SpotifyService
+    @ObservedObject var service: SpotifyService
     @ObservedObject private var auth: SpotifyAuthManager
 
     init(service: SpotifyService) {

@@ -1,0 +1,173 @@
+/* Watch Fit 4 playlist tracks page. Fixed 466x466 canvas, explicit pixel sizes. */
+.page {
+  width: 466px;
+  height: 466px;
+  flex-direction: column;
+  align-items: center;
+  background-color: #0b0b0b;
+}
+
+.topbar {
+  width: 430px;
+  height: 36px;
+  flex-direction: row;
+  align-items: center;
+}
+
+.backbtn {
+  width: 94px;
+  height: 32px;
+  border-radius: 10px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+}
+
+.gap8 {
+  width: 8px;
+  height: 32px;
+}
+
+.plname {
+  width: 328px;
+  height: 32px;
+  font-size: 18px;
+  color: #ffffff;
+  text-align: left;
+}
+
+.smallbtn {
+  width: 86px;
+  height: 24px;
+  font-size: 16px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.playrow {
+  width: 430px;
+  height: 42px;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.playbtn {
+  width: 430px;
+  height: 38px;
+  border-radius: 12px;
+  background-color: #1db954;
+  justify-content: center;
+  align-items: center;
+}
+
+.playlabel {
+  width: 410px;
+  height: 28px;
+  font-size: 19px;
+  color: #0b0b0b;
+  text-align: center;
+}
+
+.errline {
+  width: 430px;
+  height: 18px;
+  font-size: 14px;
+  color: #ff8a8a;
+  text-align: center;
+}
+
+.list {
+  width: 430px;
+  height: 306px;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.row {
+  width: 430px;
+  height: 36px;
+  border-radius: 10px;
+  background-color: #171717;
+  justify-content: center;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.rowlabel {
+  width: 410px;
+  height: 28px;
+  font-size: 16px;
+  color: #ffffff;
+  text-align: left;
+}
+
+.statepanel {
+  width: 430px;
+  height: 306px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.statetitle {
+  width: 420px;
+  height: 44px;
+  font-size: 24px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.statehint {
+  width: 420px;
+  height: 58px;
+  font-size: 17px;
+  color: #b3b3b3;
+  text-align: center;
+  margin-top: 4px;
+}
+
+.statebtn {
+  width: 150px;
+  height: 42px;
+  border-radius: 13px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.navrow {
+  width: 430px;
+  height: 44px;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.navbtn {
+  width: 128px;
+  height: 38px;
+  border-radius: 12px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+}
+
+.navlabel {
+  width: 120px;
+  height: 28px;
+  font-size: 18px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.pagelabel {
+  width: 174px;
+  height: 28px;
+  font-size: 16px;
+  color: #b3b3b3;
+  text-align: center;
+}

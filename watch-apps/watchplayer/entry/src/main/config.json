@@ -34,7 +34,9 @@
         "name": "default",
         "pages": [
           "pages/index/index",
-          "pages/player/player"
+          "pages/player/player",
+          "pages/playlists/playlists",
+          "pages/playlist/playlist"
         ]
       }
     ]

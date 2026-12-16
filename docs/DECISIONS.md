@@ -258,3 +258,25 @@ Short, dated architectural/product decisions. The full reasoning lives in
   `AdaptivePollPolicy`; no phone polling timer. WatchPlayer 1.0.4 source/build
   scripts/tests are included in Git under `watch-apps/watchplayer` with
   signing materials kept local.
+
+## 2026-12-16 — C8 controls, playlists and measurement decisions
+
+- **D-027 — C8 playlist browsing follows December 2026 Personal-tier behavior
+  and separates browsing availability from playback.** `pls` lists accessible
+  user playlists (no ownership filter); `pli` uses
+  `/playlists/{id}/items` (current `item` plus deprecated `track`) with
+  UTF-8-safe 8-item pages and stable offsets (placeholders for unavailable
+  entries); editorial/404 item responses show “Playlist unavailable” while
+  `playpl` remains available because Spotify playback of the context URI is
+  independent. Mutating controls all require `cid` and rely on router
+  serialization/dedupe; no mutation is auto-retried; post-command state fetch
+  failures return a stale snapshot marked stale with `nx=0` rather than
+  failing a succeeded command.
+- **D-028 — Measurement counters are bounded and redacted; physical battery/
+  quota sessions remain pending.** Settings shows state fetch split by
+  enter/poll/state, commands, stale fallbacks, list/device/error counts and
+  refresh count. Automated 30-minute playing simulation yields 78 adaptive
+  polls vs 600 fixed-3s polls (~7.7× reduction), with 0 polls while
+  paused/idle/hidden. The physical handoff requires the explicit grant-off
+  denial → grant-on locked-iPhone read check and 30-minute device sessions;
+  these remain listed as pending/unverified until observed on hardware.

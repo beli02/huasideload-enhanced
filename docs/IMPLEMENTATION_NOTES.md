@@ -31,7 +31,9 @@ actually happened.
   developer registration/account authorization/physical deployment** (see
   below).
 - **Checkpoint 9 (C8): controls, playlist browsing/playback, duplicate
-  protection and measurement — in progress** (see below).
+  protection and measurement — complete in code, automated tests and
+  documentation; physical Spotify deployment pending user registration/
+  authorization** (see below).
 
 ## Checkpoint 8 (C7) — Spotify authentication, adaptive service and watch player
 
@@ -182,6 +184,140 @@ Spotify for Developers Personal docs: Access tiers, Authorization Code with
 PKCE Flow, Redirect URIs, Scopes, Quotas & Rate Limits, Refresh Tokens, Access
 Token, December 2026 changelog, February 2026 changelog, Control Playback
 tutorial, Get Playlist Items, Check/Save Library Items.
+
+## Checkpoint 9 (C8) — controls, playlists, duplicate protection and measurement
+
+Date: 2026-12-16. Scope: mutating controls, playlist browsing/playback,
+WatchPlayer playlist UI/tests, duplicate/error UX, usage counters and
+measurement documentation. iPhone service command/paging ops were implemented
+with C7 and are exercised by the automated suite; C8 adds the watch playlist
+experience, its simulated flow tests and measurement/acceptance notes.
+
+### Implemented / verified in C8
+
+- **Controls:** `play` (resume or optional validated `u`/`c`), `pause`, `next`,
+  `prev`, `seek` (clamped to known duration), `vol` (0–100; `novol` when
+  `supports_volume` is false), `shuffle`, `repeat`, `like` (PUT/DELETE
+  `/me/library?uris=...`; current track or validated URI) and `playpl`
+  (`context_uri` + optional `offset.position`). All require `cid` through the
+  router; commands are serialized per app/service, conflicting commands
+  return `busy`, duplicate completed `cid` returns the cached result without a
+  second Spotify call, and timeouts/cancellations are marked `unknown` and
+  never replayed. The watch player disables controls from `actions.disallows`/
+  restricted-device bits, blocks rapid taps while busy, shows an error and
+  resyncs state after uncertain failures, and exposes only one mutating action
+  at a time.
+- **Playlists (December 2026 Personal-tier rules):** `pls` uses
+  `GET /me/playlists?limit=8&offset=N` without an ownership filter (accessible
+  user-owned playlists can expose items even when the signed-in user does not
+  own them, subject to visibility/authorization); `pli` uses
+  `GET /playlists/{id}/items?limit=8&offset=N` and accepts the current `item`
+  shape plus the deprecated `track` alias, preserving entry positions with
+  placeholders for local/unavailable entries so `playpl` offsets stay accurate.
+  Editorial/404 item responses return a friendly API error for browsing while
+  playback remains independent: the playlist page shows “Playlist unavailable”
+  for the list but keeps the “Play playlist” button usable. Items/playlist
+  names are UTF-8 byte-safe truncated and page payloads fit ≤1000-byte frames.
+- **WatchPlayer 1.0.4 playlist pages:**
+  - `pages/playlists` — fixed 466×466 8-row list with Prev/Next paging (offset
+    ±8), loading/empty/offline/error/retry states, no polling.
+  - `pages/playlist` — playlist header, Play playlist button, 8-row track list
+    (`name - artist`, tap row to play playlist at that offset), paging,
+    loading/unavailable/error/retry states; `playpl` command uses `cid` +
+    8 s budget; success returns to the player which immediately sends `enter`.
+  - `common/selection.js` holds only one playlist id/name/offset between the
+    two pages; both pages share the existing `companion.js` session lifecycle
+    (fresh `sid`, no timers while hidden, `end()` on destroy).
+- **Git reproducibility:** WatchPlayer source, playlist pages, build/sign
+  scripts and `tests/watch/run.mjs` are in Git at
+  `huawei-watch-sideload-ios/watch-apps/watchplayer/`. Signing materials stay
+  local (`WATCHPLAYER_SIGNING_DIR`); profile/p12/cert/password/bin are ignored.
+  Verified by rebuilding from the repo copy with the local signing directory:
+  `check-watch-bin.py` → `RESULT: OK`.
+- **Usage/measurement:** Settings → Spotify shows bounded counters (state
+  fetches split enter/poll/state, commands, stale fallback, lists, devices,
+  errors) and token refresh count, with no tokens/payloads. Redacted host logs
+  record command/op metadata and error codes only.
+  - Automated 30-minute playing simulation (test
+    `testPollTrackerAdaptivePolicyAndThirtyMinuteSimulation`): adaptive policy
+    emits **78** poll requests vs **600** for fixed 3 s polling (~7.7× fewer);
+    paused/idle/no-active-device `nx=0` yields 0 automatic polls; local 1 s
+    watch interpolation makes no network calls; track changes/commands reset
+    backoff to 10 s; track-end clamps the poll near end; transient failures
+    back off 5/10/20/60 s; rate limits clamp `Retry-After`; quota stops polling.
+  - **Physical measurement pending:** 30-minute device sessions (hidden/idle,
+    visible paused, visible playing with a command every 2 min, manual refresh
+    heavy), watch/phone battery impressions, locked-phone/background network
+    timing, and real quota behavior require the physical handoff below.
+
+### Final artifacts / validation
+
+- `swift test`: **177 tests, 0 failures** (includes 21 Spotify tests).
+- `node tests/watch/run.mjs`: **16 tests, 0 failures** (13 existing + 3
+  Spotify view/simulated flow/playlist 404 tests).
+- WatchPlayer **1.0.4 (1000004)**: built and signed with the existing
+  credentials/profile; `check-watch-bin.py` → `RESULT: OK`; local
+  `WatchPlayer.bin` SHA-256
+  `6a7cd9e29dd24071d91313c27760df35d2d71b6aa9a24001983540465f24ae07`
+  (276 KB); repo-copy rebuild also `RESULT: OK` (artifact contains the watch
+  UDID/profile; keep private, do not commit).
+- iPhone Release archive for `generic/platform=iOS` signing disabled:
+  **ARCHIVE SUCCEEDED**. Final unsigned validation IPA:
+  `build/HuaSideload-1.5.3-spotify-final-unsigned.ipa` (~2.5 MB), SHA-256
+  `8b6bd8ded817182e9daf13ba9b58e8a12dbbf9f5eaa796dea2542b610c8127b2`.
+  Bundle `com.example.huasideload` 1.5.3 (14), `UIBackgroundModes` unchanged,
+  `CFBundleURLTypes` includes `huasideload-spotify`, `SpotifyClientID=""`
+  (configured later from local config; no secret/placeholder committed),
+  unsigned/no profile.
+- **Required physical handoff permission check (pending until tested on
+  hardware):** with Spotify grant **off** for verified
+  `com.vesstra.watchplayer`, open WatchPlayer and send a real Spotify read
+  (`enter`) — expect fail-closed denial/unverified state and no Spotify network
+  call; then enable the Spotify grant in Features → App permissions and confirm
+  the read succeeds with the **iPhone locked**. Also verify that the incoming
+  P2P source fingerprint TLV `0x05` is populated on the physical Fit 4 so the
+  per-app gate can pass; if it is absent, per-app Spotify stays fail-closed as
+  designed by C6 and the incoming identity value must be captured before
+  proceeding.
+
+### User intervention required before physical Spotify validation
+
+1. Confirm the Spotify account has **Premium** (Personal-tier app owner
+   requirement; up to 5 users; shared developer quota).
+2. Create a Spotify Developer app at `developer.spotify.com/dashboard`
+   (Personal tier is automatic for new apps), note the public **Client ID**
+   (no client secret is needed or embedded), and add the redirect URI
+   **exactly** `huasideload-spotify://callback` in app settings.
+3. Put `SPOTIFY_CLIENT_ID=<client id>` in
+   `huawei-watch-sideload-ios/Config/local.env` (ignored; public value) and run
+   `./generate.sh` before rebuilding/packaging the unsigned IPA; sign via
+   Signulous with the usual identity and install over the existing app (do not
+   delete it). Keep the existing C4/C6 rollback IPA.
+4. Install the new `WatchPlayer.bin` (1.0.4) through HuaSideload from Files.
+5. Perform the pending permission check above (grant off → denied, grant on →
+   read works with iPhone locked).
+6. Open Features → Spotify → Sign in with Spotify, authorize, open Spotify on
+   the iPhone/Connect device, then open WatchPlayer; report player/controls/
+   playlist results, error states, locked/background behavior, counters and
+   battery observations.
+7. Profile/certificate in `signing/` expires **2026-12-30 10:26 UTC**; renew
+   in AGC and re-sign/reinstall before then.
+
+### Remaining unverified hardware (cumulative, preserved)
+
+- Real Fit 4/Wear Engine fingerprint TLV `0x05` population/format and per-app
+  grant/denied dispatch on device (the C6 physical pass showed the Verified
+  certificate row derived from the installed `.bin`; the permission check
+  above is pending).
+- Two physical watch apps sharing one companion and independent grants
+  (deferred until a second useful watch app exists).
+- Bluetooth off/on automatic reconnect, force-quit phone app recovery, 20×
+  page enter/exit/long-run heap stability, iOS background wake/network timing
+  during suspension.
+- Physical Spotify OAuth custom-scheme return after Signulous signing,
+  Premium/active-device command behavior, adaptive polling quota/battery over
+  30-minute sessions, locked iPhone Spotify reads/commands, and Fit 4 visual
+  verification of the new player/playlists pages.
 
 ## Checkpoint 1 — discovery and baseline
 

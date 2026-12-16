@@ -1,0 +1,148 @@
+/* Watch Fit 4 playlist browser. Fixed 466x466 canvas with explicit pixel sizes. */
+.page {
+  width: 466px;
+  height: 466px;
+  flex-direction: column;
+  align-items: center;
+  background-color: #0b0b0b;
+}
+
+.topbar {
+  width: 430px;
+  height: 38px;
+  flex-direction: row;
+  align-items: center;
+}
+
+.backbtn {
+  width: 108px;
+  height: 34px;
+  border-radius: 10px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+}
+
+.gap10 {
+  width: 10px;
+  height: 34px;
+}
+
+.title {
+  width: 312px;
+  height: 34px;
+  font-size: 22px;
+  color: #ffffff;
+  text-align: left;
+}
+
+.smallbtn {
+  width: 100px;
+  height: 26px;
+  font-size: 17px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.errline {
+  width: 430px;
+  height: 18px;
+  font-size: 14px;
+  color: #ff8a8a;
+  text-align: center;
+}
+
+.list {
+  width: 430px;
+  height: 324px;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.row {
+  width: 430px;
+  height: 38px;
+  border-radius: 10px;
+  background-color: #171717;
+  justify-content: center;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.rowlabel {
+  width: 410px;
+  height: 30px;
+  font-size: 18px;
+  color: #ffffff;
+  text-align: left;
+}
+
+.statepanel {
+  width: 430px;
+  height: 324px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.statetitle {
+  width: 420px;
+  height: 50px;
+  font-size: 28px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.statehint {
+  width: 420px;
+  height: 64px;
+  font-size: 19px;
+  color: #b3b3b3;
+  text-align: center;
+  margin-top: 6px;
+}
+
+.statebtn {
+  width: 160px;
+  height: 46px;
+  border-radius: 13px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+  margin-top: 14px;
+}
+
+.navrow {
+  width: 430px;
+  height: 48px;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.navbtn {
+  width: 128px;
+  height: 42px;
+  border-radius: 12px;
+  background-color: #1c1c1c;
+  justify-content: center;
+  align-items: center;
+}
+
+.navlabel {
+  width: 120px;
+  height: 30px;
+  font-size: 19px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.pagelabel {
+  width: 174px;
+  height: 30px;
+  font-size: 17px;
+  color: #b3b3b3;
+  text-align: center;
+}
