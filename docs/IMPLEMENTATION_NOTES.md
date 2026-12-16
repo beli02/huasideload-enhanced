@@ -13,8 +13,13 @@ actually happened.
   (artifact delivered; user installation is Phase 2/C4).
 - **Checkpoint 4 (Phase 2): physical iPhone deployment — PASSED on device**
   (see below; user-verified on iPhone + Huawei Watch Fit 4).
-- Next: **Checkpoint 5 (Phase 3A)** — watch communication library, minimal
-  WatchPlayer diagnostic UI, signed `.bin`, physical communication testing.
+- **Checkpoint 5 (Phase 3A): physical watch communication test — PASSED on
+  device** (see below; user-verified on Huawei Watch Fit 4 + iPhone).
+- Next: **Checkpoint 6** — reliability/concurrency hardening of the iPhone
+  platform and watch SDK, automated failure-scenario tests, watch bin rebuild.
+- Then **Checkpoint 7 (C6)** — verified app identity, per-app permissions,
+  service isolation and multi-app routing (physical multi-app test deferred
+  until a second useful watch app exists).
 - No Spotify work has started.
 
 ## Checkpoint 1 — discovery and baseline
@@ -442,6 +447,38 @@ above. Physical install/UI/communication test is still pending; this is the
 artifact to test.
 
 No iPhone-side or repo source change was needed for C5; the installed C4 IPA
-already contains the platform/Echo. **Physical install and C5 matrix are still
-pending** (see watch-project `docs/WATCH_COMMUNICATION_TEST.md`); C5 is not yet
-marked passed, and C6/Spotify must wait for the device result.
+already contains the platform/Echo.
+
+### Checkpoint 5 physical result — PASSED (2026-12-16)
+
+User-verified on the physical **Huawei Watch Fit 4** and paired **iPhone** with
+the C4 HuaSideload platform IPA and signed WatchPlayer 1.0.2 bin
+(`cf6ab1bc…`):
+
+- WatchPlayer 1.0.2 installed and launched; corrected UI renders properly.
+- `init=companion ok`, `link=linked`.
+- Ping → `hello watch`; Batch → `n=5`; Fail → `net`; Big → `too_big`;
+  Clear clears RTT/reply.
+- Slow 2s → timeout as designed.
+- Communication with HuaSideload backgrounded and the iPhone locked works.
+- Measured round-trip latency with the iPhone locked: **360 ms**.
+
+This is a **physical device result only** for the listed checks. It is recorded
+separately from automated tests and from unverified hardware scenarios
+(Bluetooth off/on recovery, force-quit recovery, repeated page lifecycle,
+two-app physical routing, real incoming fingerprint TLV population, long-run
+heap stability). The core one-in-flight architecture is physically validated;
+C6 multi-app physical testing remains deferred until a second useful watch app
+exists.
+
+### C5 test log
+
+| Date | Checkpoint | Check | Result |
+|---|---|---|---|
+| 2026-12-16 | C5 | WatchPlayer 1.0.2 install/launch + corrected UI on Fit 4 | Pass (physical) |
+| 2026-12-16 | C5 | Init companion ok; link linked | Pass (physical) |
+| 2026-12-16 | C5 | Ping `hello watch`; Batch `n=5`; Fail `net`; Big `too_big`; Clear | Pass (physical) |
+| 2026-12-16 | C5 | Slow 2s timeout | Pass (physical) |
+| 2026-12-16 | C5 | Backgrounded HuaSideload + locked iPhone communication | Pass (physical) |
+| 2026-12-16 | C5 | Locked-iPhone round-trip latency | Pass (physical) — 360 ms |
+| — | C5 | Bluetooth off/on recovery, force-quit recovery, 20x lifecycle, multi-app physical, fingerprint TLVs on device, heap stress | Unverified on hardware |

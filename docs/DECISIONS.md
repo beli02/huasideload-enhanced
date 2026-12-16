@@ -167,3 +167,18 @@ Short, dated architectural/product decisions. The full reasoning lives in
   `init`/`err` rows display failures. Watch-only change; no iPhone companion,
   certificate, p12 or profile changes. Signed 1.0.2 bin validated (`RESULT: OK`,
   SHA-256 `cf6ab1bc…`); physical verification pending.
+
+## 2026-12-16 — C5 physical validation and hardening scope
+
+- **D-021 — Core communication architecture physically validated; proceed to
+  hardening and C6.**
+  The user verified WatchPlayer 1.0.2 on the physical Huawei Watch Fit 4 +
+  iPhone: install/launch and corrected UI, init `companion ok`, link `linked`,
+  Ping `hello watch`, Batch `n=5`, Fail `net`, Big `too_big`, Clear, Slow 2s
+  timeout, and communication with HuaSideload backgrounded/locked iPhone
+  (measured RTT 360 ms). Physical results are kept separate from automated tests
+  and unverified hardware scenarios. Next: harden reliability/concurrency on
+  both sides with automated failure-scenario tests, then complete C6 identity,
+  permissions, service isolation and multi-app routing. Physical multi-app
+  testing remains deferred until a second useful watch app exists; Spotify does
+  not start yet.
