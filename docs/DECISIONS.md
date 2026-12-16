@@ -118,11 +118,28 @@ Short, dated architectural/product decisions. The full reasoning lives in
   multi-app verification deferred until the first useful second watch app
   (after Spotify). C5's installable artifact remains a signed
   `WatchPlayer.bin`.
-- **D-016 — Signing needs the AGC debug certificate chain.**
+- **D-016 — Signing needs the AGC debug certificate chain (resolved).**
   The local `p12` + signed profile are sufficient for the tool, except
   `hap-sign-tool` insists the `-appCertFile` be a 3-cert chain whose
   intermediate (`Huawei CBG Developer Relations CA G2 DRE`) is not published on
-  the public CBG PKI portal and is not present locally. C5 is blocked on the
-  user downloading `WatchPlayerDebugCert` from AGC as `signing/watchplayer.cer`
-  (or letting DevEco configure signing once). The chain must not be replaced
-  with a self-signed or OpenHarmony certificate.
+  the public CBG PKI portal and is not present locally. The user downloaded
+  `WatchPlayerDebugCert.cer` from AGC; the chain was verified and saved as
+  `signing/watchplayer.cer` (leaf→intermediate→root). The chain must not be
+  replaced with a self-signed or OpenHarmony certificate.
+
+## 2026-12-16 — C5 signing and legacy Lite build
+
+- **D-017 — AGC certificate chain verified; signing unblocked.**
+  `signing/watchplayer.cer` contains the AGC debug chain; p12 public key matches
+  the leaf; existing p12/profile are reused unchanged. `hap-sign-tool sign-app`
+  succeeds. `hap-sign-tool verify-app -inForm bin` has a tool bug for `.bin`
+  (`elf magic verify failed`); use `tools/check-watch-bin.py` plus profile/
+  signature-block inspection for validation instead.
+- **D-018 — Use upstream legacy-Lite builder for the installable `.bin`.**
+  Hvigor 6.1 emits the newer `/assets/js/MainAbility` + `*.png.bin` layout and
+  192/128 icons; `check-watch-bin.py` flags that as not installable for the
+  legacy bin path. WatchPlayer source now uses `js/default`, a legacy
+  `config.json` schema, and 114×114/41×41 icons. `scripts/build.sh` invokes the
+  verified upstream `tools/build-watch-app.sh` with the installed SDK/Node and
+  then `scripts/sign.sh`; the signed `WatchPlayer.bin` checks OK. Physical
+  install/testing remains pending; C5 is not passed until it runs on the watch.

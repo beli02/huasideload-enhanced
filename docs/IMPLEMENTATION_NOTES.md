@@ -355,47 +355,62 @@ Rollback baseline remains available at
 | 2026-12-16 | C4 | Previous health data preserved | Pass |
 | 2026-12-16 | C4 | Companion services + App permissions sections visible; Echo enabled | Pass |
 
-## Checkpoint 5 — watch communication test (in progress, signing blocked)
+## Checkpoint 5 — watch communication test (artifact signed; physical test pending)
 
 Started 2026-12-16. Watch project: `/Users/kserdi/Documents/HuaweiWatchSideloading`
 (separate from this iPhone repo, not in git), Lite Wearable JS FA, package
 `com.vesstra.watchplayer`.
 
-Implemented (additive to the existing Hello World WatchPlayer):
+Implemented (on the existing Hello World WatchPlayer):
 
-- `entry/src/main/js/MainAbility/common/bridge.js` — verified upstream
+- `entry/src/main/js/default/common/bridge.js` — verified upstream
   HuaSideload watch bridge (runtime `requireModule('@system.wearengine')`,
   splash-first startup) with `PHONE_PACKAGE = com.example.huasideload` and the
   phone fingerprint baked in.
-- `entry/src/main/js/MainAbility/common/companion.js` — C5 SDK: `sid`, request
+- `entry/src/main/js/default/common/companion.js` — C5 SDK: `sid`, request
   ids, one coordinated budget (`dl = budget - 1000`), one in-flight request,
   command supersedes read, exact UTF-8 1000-byte guard, `sid`/`id` response
   correlation, `pollAfter(nx, cb)` adaptive helper, `onShow`/`onHide`/`end`
   cleanup.
 - `pages/index/index` — splash page; `pages/main/main` — diagnostic UI
   (link/sid/rtt/reply/bytes/err + Ping, Slow 2s, Batch, Fail, Big, Clear).
-- `entry/src/main/config.json` — version code `1000001`, added
-  `pages/main/main`.
-- `scripts/build.sh` (existing) → `./scripts/build.sh` succeeds; compile output
-  contains `common/bridge.js`, `common/companion.js`, `pages/main/main`, and
-  `com.example.huasideload` strings.
-- `scripts/sign.sh` — signs `entry-default-unsigned.bin` with
-  `hap-sign-tool` using p12/profile if `signing/watchplayer.cer` exists, then
-  runs `verify-app`.
+- `entry/src/main/config.json` — converted to the legacy Lite Wearable FA
+  schema (ability `default`, API compatible/target 6, version `1.0.1` /
+  `1000001`, pages `pages/index/index` + `pages/main/main`); icons regenerated
+  as 114×114 `icon.png` and 41×41 `icon_small.png`.
+- `scripts/build.sh` — uses the verified upstream legacy-Lite builder
+  (`../huawei-watch-sideload-ios/tools/build-watch-app.sh`) with the installed
+  OpenHarmony SDK (API 24) and bundled Node, then calls `scripts/sign.sh`;
+  outputs `build/out/unsigned.bin` and signed `WatchPlayer.bin`.
+- `scripts/sign.sh` — signs with `hap-sign-tool sign-app -inForm bin` using the
+  existing p12/profile and `signing/watchplayer.cer`, then validates with
+  `tools/check-watch-bin.py`.
 - `docs/WATCH_COMMUNICATION_TEST.md` — C5 build/sign/install/test matrix.
 
-**Blocker — missing AGC debug certificate chain.** `hap-sign-tool` requires
-`-appCertFile` to be a chain (leaf → `Huawei CBG Developer Relations CA G2 DRE`
-→ `Huawei CBG Root CA G2`). This Mac has the p12 private key and the profile
-(which embeds the leaf), but not the intermediate. The public CBG PKI portal
-publishes only roots, other intermediates and CRLs; the intermediate is not in
-it (checked API and download paths). Tried and rejected: self-signed p12 cert
-alone, leaf + Huawei root (signature mismatch), signed profile with
-`-profileSigned 0`, both certificate-chain URL guesses on the Huawei CDN
-(AccessDenied). Need the user to download `WatchPlayerDebugCert` from AGC
-(Download) and save it as `signing/watchplayer.cer`, or configure signing once
-in DevEco Studio so DevEco fetches the chain.
+**Signing resolved.** The user downloaded the AGC debug certificate
+(`~/Downloads/WatchPlayerDebugCert.cer`, PEM with 3 certs delivered
+root→intermediate→leaf) and the matching profile. Chain verified with openssl:
+leaf `CN=Dimitar Blagoevski(2106760257865873409)\\,Development` (valid
+2026-12-16 10:36:33 → 2026-12-30 10:26:33 UTC) → `Huawei CBG Developer Relations
+CA G2 DRE` → `Huawei CBG Root CA G2`. p12 public key matches the leaf
+(SHA-256 `34914fd3…b0785`); downloaded profile SHA-256 equals the repo profile.
+Saved `signing/watchplayer.cer` in leaf→intermediate→root order. `sign-app`
+succeeds and embeds the profile/signature block. `hap-sign-tool verify-app
+-inForm bin` fails in this tool version with `elf magic verify failed` even on
+the valid signed bin; `check-watch-bin.py` validates the artifact instead.
+
+**Installer layout resolved.** Hvigor 6.1 output was rejected by
+`check-watch-bin.py` for this install path: it emits `/assets/js/MainAbility`
+plus only `*.png.bin` and no `icon.bin`/`icon_small.bin`. Source was converted
+to the legacy Lite layout (`js/default`, legacy config, 114/41 icons); the
+upstream legacy builder produces `/assets/js/default/...`, `icon.bin`,
+`icon_small.bin`, etc. Latest signed artifact: `WatchPlayer.bin` (152 KB,
+SHA-256 `cece93e76ee935df6cc2ca08e391e4aa01df88a523440c17e79462a69feeb7d4`);
+`check-watch-bin.py` → **RESULT: OK**, debug profile 1 device UDID
+`5D1754C3BB1574FC9C4F5ED4AC239AF3CD49D981B94D4C93FCFD761C27912019`, bundle
+`com.vesstra.watchplayer`, version `1.0.1` / `1000001`.
 
 No iPhone-side or repo source change was needed for C5; the installed C4 IPA
-already contains the platform/Echo. Physical watch install/test is blocked until
-the `.cer` chain is available.
+already contains the platform/Echo. **Physical install and C5 matrix are still
+pending** (see watch-project `docs/WATCH_COMMUNICATION_TEST.md`); C5 is not yet
+marked passed, and C6/Spotify must wait for the device result.
