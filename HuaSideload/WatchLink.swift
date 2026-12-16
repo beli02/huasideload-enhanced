@@ -131,6 +131,12 @@ final class WatchLink: NSObject, ObservableObject {
     // Reconnect and pair again automatically when the connection drops
     private var wantsConnection = false
     private static let lastWatchKey = "lastWatch"
+    // Bounded exponential backoff for automatic reconnect (no restart needed after temporary failures).
+    private static let reconnectBackoff = BackoffPolicy(initialDelayMillis: 500, multiplier: 2, maximumDelayMillis: 30_000)
+    private var reconnectTask: Task<Void, Never>?
+    private var reconnectWatchdog: Task<Void, Never>?
+    private var reconnectAttempt = 0
+    private var foregroundObserver: NSObjectProtocol?
     // Send the setup messages after pairing (PairingSetup). Off by default, see pair()
     static let pairingSetupKey = "HuaSideloadPairingSetup"
 
@@ -180,7 +186,7 @@ final class WatchLink: NSObject, ObservableObject {
             self?.lastInstallStatus = status
             if (0...100).contains(status) { self?.lastInstallPercent = max(self?.lastInstallPercent ?? 0, status) }
         }
-        session.onAppMessage = { [weak self] source, data in
+        session.onAppMessageWithIdentity = { [weak self] source, sourceFingerprint, destinationFingerprint, data in
             guard let self else { return }
             if source == NotificationIcon.watchPackage {
                 self.notificationIconMessage(data)
@@ -190,7 +196,7 @@ final class WatchLink: NSObject, ObservableObject {
                 self.append(.info, L("P2P data from \(source) (\(data.count) bytes), this package is not bundled in the app", "Saatten P2P veri: \(source) (\(data.count) bayt), bu paket uygulamanın içinde yok"))
                 return
             }
-            bridge.receive(from: source, data: data)
+            bridge.receive(from: source, data: data, sourceFingerprint: sourceFingerprint, destinationFingerprint: destinationFingerprint)
         }
         for feature in features { feature.attach(to: self) }
         append(.info, L("Features: ", "Özellikler: ") + features.map { String(describing: type(of: $0)) }.joined(separator: ", ")
@@ -199,15 +205,19 @@ final class WatchLink: NSObject, ObservableObject {
         // State restoration: if iOS terminates the app in the background, it keeps the (pending) connection to the
         // watch and relaunches the app for its Bluetooth events, so notifications and the watch's buttons keep working
         central = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionRestoreIdentifierKey: "HuaSideloadCentral"])
+        // After returning from background/suspension, retry a pending reconnect promptly if Bluetooth is on.
+        foregroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.resumeReconnectIfNeeded() }
+        }
     }
 
     private var musicScreenOwner: WatchFeature? { features.first { $0.ownsMusicScreen } }
 
     // A message goes first to the features that know its package, then to the generic ones (e.g. HelloFeature)
-    private func route(_ message: [String: Any], from package: String) {
+    private func route(_ message: [String: Any], from package: String, sourceFingerprint: String? = nil) {
         let ordered = features.filter { $0.watchPackages.contains(package) } + features.filter { $0.watchPackages.isEmpty }
         inBackground("Watch app") {
-            for feature in ordered where await feature.handle(message, from: package) { return }
+            for feature in ordered where await feature.handle(message, from: package, sourceFingerprint: sourceFingerprint) { return }
             self.append(.info, L("Unhandled message from \(package): \(message["t"] ?? "?")", "\(package) uygulamasından işlenmeyen mesaj: \(message["t"] ?? "?")"))
         }
     }
@@ -303,6 +313,7 @@ final class WatchLink: NSObject, ObservableObject {
 
     func connect(_ device: FoundDevice) {
         stopScan()
+        cancelReconnect(resetBackoff: true)
         if let peripheral { central.cancelPeripheralConnection(peripheral) }
         resetConnectionState()
 
@@ -329,6 +340,7 @@ final class WatchLink: NSObject, ObservableObject {
     // nothing is sent to the watch, so its pairing with Huawei Health is not touched.
     func disconnect() {
         wantsConnection = false
+        cancelReconnect(resetBackoff: true)
         stopScan()
         // Disconnecting by hand means "start clean": don't reconnect on the next launch until a watch is picked again
         UserDefaults.standard.removeObject(forKey: Self.lastWatchKey)
@@ -355,29 +367,106 @@ final class WatchLink: NSObject, ObservableObject {
                 append(.info, L("Still connected to \(restored.name ?? "the watch"), setting up the channel again…", "\(restored.name ?? "Saat") ile bağlantı sürüyor, kanal yeniden kuruluyor…"))
                 // The watch may still hold the encrypted session of the previous app instance and then ignores a new
                 // handshake on this link (1/4 Link parameters times out forever). Drop the link and connect fresh,
-                // the same as Find watch -> Pair by hand. didDisconnectPeripheral does the reconnect (wantsConnection
-                // is true), so no second connect here.
+                // the same as Find watch -> Pair by hand. didDisconnectPeripheral schedules the reconnect.
                 append(.info, L("Reconnecting to the watch with a fresh link…", "Saate yeni bir bağlantıyla yeniden bağlanılıyor…"))
                 central.cancelPeripheralConnection(restored)
-            } else {
-                isConnecting = true
-                central.connect(restored)
+            } else if reconnectTask == nil {
+                scheduleReconnect(to: restored, immediate: true)
             }
             return
         }
         guard peripheral == nil,
               let id = UserDefaults.standard.string(forKey: Self.lastWatchKey).flatMap(UUID.init(uuidString:)),
-              let known = central.retrievePeripherals(withIdentifiers: [id]).first else { return }
+              let known = central.retrievePeripherals(withIdentifiers: [id]).first else {
+            if let existing = peripheral, wantsConnection, !huaweiChannelReady, !isConnecting,
+               reconnectTask == nil, existing.state != .connected {
+                scheduleReconnect(to: existing, immediate: true)
+            }
+            return
+        }
         peripheral = known
         known.delegate = self
         wantsConnection = true
-        isConnecting = true
         append(.info, L("Reconnecting to the last watch: ", "Son saate otomatik bağlanılıyor: ") + (known.name ?? "watch"))
-        // No timeout: iOS connects as soon as the watch is in range
-        central.connect(known)
+        // iOS connects as soon as the watch is in range; failed attempts retry with backoff.
+        scheduleReconnect(to: known, immediate: true)
+    }
+
+    // Cancel any scheduled automatic reconnect or connect watchdog.
+    private func cancelReconnect(resetBackoff: Bool) {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        reconnectWatchdog?.cancel()
+        reconnectWatchdog = nil
+        if resetBackoff { reconnectAttempt = 0 }
+    }
+
+    private func scheduleReconnect(to watch: CBPeripheral, immediate: Bool) {
+        reconnectTask?.cancel()
+        reconnectWatchdog?.cancel()
+        reconnectWatchdog = nil
+        reconnectTask = nil
+        guard wantsConnection, central.state == .poweredOn else { return }
+        self.peripheral = watch
+        watch.delegate = self
+        let delay: Int64
+        if immediate {
+            delay = 0
+        } else {
+            reconnectAttempt += 1
+            delay = Self.reconnectBackoff.delayMillis(forAttempt: reconnectAttempt)
+        }
+        isConnecting = delay == 0
+        if delay > 0 {
+            append(.info, L("Reconnect attempt \(reconnectAttempt) in \(delay) ms", "Yeniden bağlanma denemesi \(reconnectAttempt): \(delay) ms sonra"))
+        }
+        reconnectTask = Task { [weak self] in
+            if delay > 0 {
+                do { try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000) } catch { return }
+            }
+            guard let self, !Task.isCancelled, self.wantsConnection,
+                  self.central.state == .poweredOn, self.peripheral === watch else { return }
+            if watch.state == .connected {
+                self.isConnecting = false
+                return
+            }
+            self.isConnecting = true
+            self.central.connect(watch)
+            self.reconnectTask = nil
+            self.startConnectWatchdog(for: watch)
+        }
+    }
+
+    // A pending CoreBluetooth connect can stay queued indefinitely when the watch is out of
+    // range; cancel and retry with backoff so recovery does not rely on an app restart.
+    private func startConnectWatchdog(for watch: CBPeripheral) {
+        reconnectWatchdog?.cancel()
+        reconnectWatchdog = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 12_000_000_000) } catch { return }
+            guard let self, self.wantsConnection, self.isConnecting,
+                  self.peripheral === watch, !self.huaweiChannelReady else { return }
+            self.reconnectWatchdog = nil
+            self.isConnecting = false
+            self.append(.info, L("Connect attempt timed out; retrying…", "Bağlanma denemesi zaman aşımına uğradı; yeniden deneniyor…"))
+            self.central.cancelPeripheralConnection(watch)
+            self.scheduleReconnect(to: watch, immediate: false)
+        }
+    }
+
+    // Called when the app returns to the foreground.
+    private func resumeReconnectIfNeeded() {
+        guard wantsConnection, central.state == .poweredOn, !isPaired,
+              !isConnecting, reconnectTask == nil, reconnectWatchdog == nil else { return }
+        if let watch = peripheral {
+            if watch.state != .connected { scheduleReconnect(to: watch, immediate: true) }
+        } else {
+            reconnectLastWatch()
+        }
     }
 
     private func resetConnectionState() {
+        reconnectWatchdog?.cancel()
+        reconnectWatchdog = nil
         bridges.values.forEach { $0.reset() }
         features.forEach { $0.connectionLost() }
         writeCharacteristic = nil
@@ -792,6 +881,7 @@ final class WatchLink: NSObject, ObservableObject {
         do {
             let app = try ImportedWatchApps.add(url)
             importedApps = ImportedWatchApps.load()
+            features.forEach { $0.watchAppsChanged() }
             append(.info, L("Added from Files: \(app.name) (\(app.package) \(app.version))", "Dosyalardan eklendi: \(app.name) (\(app.package) \(app.version))"))
             installWatchApp(importedApps.first { $0.package == app.package } ?? app)
         } catch {
@@ -813,6 +903,7 @@ final class WatchLink: NSObject, ObservableObject {
         }
         if added > 0 {
             importedApps = ImportedWatchApps.load()
+            features.forEach { $0.watchAppsChanged() }
             append(.info, L("Added \(added) app(s) from the HuaSideload folder", "HuaSideload klasöründen \(added) uygulama eklendi"))
         }
         documentFaces = urls.filter { $0.pathExtension.lowercased() == "hwt" }
@@ -827,6 +918,7 @@ final class WatchLink: NSObject, ObservableObject {
     func forgetImportedApp(_ app: BundledWatchApp) {
         ImportedWatchApps.remove(app)
         importedApps = ImportedWatchApps.load()
+        features.forEach { $0.watchAppsChanged() }
     }
 
     // Short result line for the screen: ok nil = in progress
@@ -1445,7 +1537,9 @@ extension WatchLink: WatchFeatureHost {
         guard let fingerprint = (WatchAppCatalog.app(for: package) ?? importedApps.first { $0.package == package })?.fingerprint else { return nil }
         let bridge = WatchAppBridge(session: session, watchPackage: package, watchFingerprint: fingerprint,
                                     log: { [weak self] kind, text in self?.append(kind, text) })
-        bridge.onMessage = { [weak self] message in self?.route(message, from: package) }
+        bridge.onMessageWithIdentity = { [weak self] message, sourceFingerprint in
+            self?.route(message, from: package, sourceFingerprint: sourceFingerprint)
+        }
         bridges[package] = bridge
         return bridge
     }
@@ -1466,7 +1560,14 @@ extension WatchLink: @preconcurrency CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         bluetoothManagerState = central.state
         append(.info, "Bluetooth: \(bluetoothState)")
-        if central.state == .poweredOn { reconnectLastWatch() }
+        if central.state == .poweredOn {
+            reconnectAttempt = 0
+            isConnecting = false
+            reconnectLastWatch()
+        } else {
+            cancelReconnect(resetBackoff: false)
+            isConnecting = false
+        }
     }
 
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
@@ -1491,6 +1592,7 @@ extension WatchLink: @preconcurrency CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        cancelReconnect(resetBackoff: true)
         isConnecting = false
         let name = peripheral.name ?? L("Unnamed device", "İsimsiz cihaz")
         connectedName = name
@@ -1501,6 +1603,9 @@ extension WatchLink: @preconcurrency CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         isConnecting = false
         append(.error, L("Could not connect: ", "Bağlanamadı: ") + (error?.localizedDescription ?? L("unknown error", "bilinmeyen hata")))
+        if wantsConnection, self.peripheral === peripheral {
+            scheduleReconnect(to: peripheral, immediate: false)
+        }
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
@@ -1514,10 +1619,8 @@ extension WatchLink: @preconcurrency CBCentralManagerDelegate {
             append(.info, L("Disconnected", "Bağlantı kesildi"))
         }
         if wantsConnection {
-            append(.info, L("Trying to reconnect…", "Yeniden bağlanmaya çalışılıyor…"))
             self.peripheral = peripheral
-            isConnecting = true
-            central.connect(peripheral)
+            scheduleReconnect(to: peripheral, immediate: false)
         } else {
             self.peripheral = nil
         }

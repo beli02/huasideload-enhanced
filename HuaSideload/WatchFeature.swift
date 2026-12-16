@@ -18,6 +18,10 @@ protocol WatchFeature: AnyObject {
     func connectionLost()
     // A JSON message from a watch app; return true if handled
     func handle(_ message: [String: Any], from package: String) async -> Bool
+    // Same, with the transport-provided source fingerprint TLV (optional) for app identity verification
+    func handle(_ message: [String: Any], from package: String, sourceFingerprint: String?) async -> Bool
+    // Bundled/imported watch app catalog changed (import, scan, forget)
+    func watchAppsChanged()
     func musicScreenOpened()
     func musicButton(_ button: MusicControl.Button?, volume: Int?)
     // Sections shown on the main screen below Status
@@ -30,6 +34,10 @@ protocol WatchFeature: AnyObject {
 
 extension WatchFeature {
     var ownsMusicScreen: Bool { false }
+    func handle(_ message: [String: Any], from package: String, sourceFingerprint: String?) async -> Bool {
+        await handle(message, from: package)
+    }
+    func watchAppsChanged() {}
     func watchPaired() {}
     func connectionLost() {}
     func musicScreenOpened() {}

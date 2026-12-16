@@ -19,9 +19,15 @@ final class RecorderOutbound: PlatformOutbound {
 @MainActor
 final class StubIdentityVerifier: AppIdentityVerifier {
     var statuses: [String: AppIdentityStatus] = [:]
+    var lastClaimedFingerprint: String?
 
-    func status(for package: String) -> AppIdentityStatus {
-        statuses[package] ?? .unknown(package: package)
+    func status(for package: String, claimedFingerprint: String?) -> AppIdentityStatus {
+        lastClaimedFingerprint = claimedFingerprint
+        return statuses[package] ?? .unknown(package: package)
+    }
+
+    func installedStatuses(for packages: [String]) -> [AppIdentityStatus] {
+        packages.sorted().map { statuses[$0] ?? .unknown(package: $0) }
     }
 }
 
@@ -85,13 +91,13 @@ final class Harness {
     let registry: ServiceRegistry
     let router: ServiceRouter
 
-    init(services: [CompanionService], knownPackages: Set<String> = []) {
+    init(services: [CompanionService], knownPackages: Set<String> = [], clock: PlatformClock = .live) {
         suite = "PlatformTests." + UUID().uuidString
         defaults = UserDefaults(suiteName: suite)!
         verifier = StubIdentityVerifier()
         permissions = PermissionStore(defaults: defaults)
         registry = ServiceRegistry(services: services, defaults: defaults)
-        router = ServiceRouter(registry: registry, permissions: permissions, identityVerifier: verifier, knownPackages: knownPackages)
+        router = ServiceRouter(registry: registry, permissions: permissions, identityVerifier: verifier, clock: clock, knownPackages: knownPackages)
         router.outbound = outbound
     }
 
@@ -572,29 +578,29 @@ final class PlatformTests: XCTestCase {
 
     // MARK: - Bounded inbox, single-flight and duplicate commands
 
-    func testBoundedInboxRejectsNinthConcurrentRequest() async {
+    func testBoundedInboxRejectsOverflowPerService() async {
         let gate = SpyService(id: "gate", access: .open)
         gate.holdAll = true
         let h = Harness(services: [gate])
         defer { h.cleanup() }
         var tasks: [Task<Bool, Never>] = []
-        for index in 0..<8 {
+        for index in 0..<4 {
             tasks.append(Task {
                 await h.router.handle(h.message(sid: "s1", id: index + 1, dl: 1900, svc: "gate", op: "read", args: ["i": index]), from: "pkg")
             })
         }
-        await waitUntil { gate.calls.count == 8 }
-        XCTAssertEqual(gate.calls.count, 8)
+        await waitUntil { gate.calls.count == 4 }
+        XCTAssertEqual(gate.calls.count, 4)
 
         _ = await h.router.handle(h.message(sid: "s1", id: 9, dl: 500, svc: "gate", op: "read", args: ["i": 9]), from: "pkg")
         XCTAssertEqual(h.lastResponse()["e"] as? String, "busy")
-        XCTAssertEqual(gate.calls.count, 8, "the ninth request is not dispatched")
+        XCTAssertEqual(gate.calls.count, 4, "a single service cannot occupy more than its bounded share")
 
         gate.releaseAll()
         for task in tasks { _ = await task.value }
-        XCTAssertEqual(h.outbound.sent.count, 9)
+        XCTAssertEqual(h.outbound.sent.count, 5)
         let okCount = h.outbound.sent.filter { (try? JSONSerialization.jsonObject(with: $0.data) as? [String: Any])?["ok"] as? Int == 1 }.count
-        XCTAssertEqual(okCount, 8)
+        XCTAssertEqual(okCount, 4)
 
         gate.holdAll = false
         _ = await h.router.handle(h.message(sid: "s1", id: 10, svc: "gate", op: "read", args: ["i": 10]), from: "pkg")

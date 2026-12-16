@@ -258,6 +258,9 @@ enum P2P {
         let sequence: UInt16
         let source: String
         let destination: String
+        // Wear Engine data messages may carry source/destination app fingerprints (TLVs 0x05/0x06).
+        let sourceFingerprint: String?
+        let destinationFingerprint: String?
         let data: [UInt8]?
         let code: Int?
     }
@@ -282,7 +285,13 @@ enum P2P {
     static func parse(_ tlv: HuaweiTLV) -> Message? {
         guard let kind = tlv.value(0x01)?.first, let sequence = tlv.int(0x02) else { return nil }
         func text(_ tag: UInt8) -> String { tlv.value(tag).map { String(decoding: $0, as: UTF8.self) } ?? "" }
+        func optionalText(_ tag: UInt8) -> String? {
+            guard let value = tlv.value(tag) else { return nil }
+            let text = String(decoding: value, as: UTF8.self)
+            return text.isEmpty ? nil : text
+        }
         return Message(kind: kind, sequence: UInt16(truncatingIfNeeded: sequence), source: text(0x03), destination: text(0x04),
+                       sourceFingerprint: optionalText(0x05), destinationFingerprint: optionalText(0x06),
                        data: tlv.value(0x07), code: tlv.int(0x08))
     }
 }

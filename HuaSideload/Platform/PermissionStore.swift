@@ -40,6 +40,22 @@ final class PermissionStore {
         persist()
     }
 
+    // Reconcile persisted grants with the currently installed verified identities and
+    // registered services. Removing an app, changing its certificate (a new identity) or
+    // removing a service drops stale grants; same package + same certificate keeps them.
+    func retain(identities: [VerifiedAppIdentity], serviceIDs: Set<String>) {
+        var valid = Set<String>()
+        for identity in identities {
+            for serviceID in serviceIDs {
+                valid.insert(Self.grantKey(identity: identity, serviceID: serviceID))
+            }
+        }
+        let kept = grants.filter { valid.contains($0) }
+        guard kept != grants else { return }
+        grants = kept
+        persist()
+    }
+
     // Used by the settings UI and by tests; not a grant itself.
     func grantedServiceIDs(identity: VerifiedAppIdentity) -> [String] {
         let prefix = Self.identityPrefix(identity)

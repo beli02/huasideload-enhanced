@@ -13,8 +13,9 @@ let package = Package(
             exclude: ["Assets.xcassets"],
             sources: ["HiChainJSON.swift", "HuaweiProtocol.swift", "Localization.swift", "Translations.swift", "PairingSetup.swift",
                       "WatchFaceSupport.swift", "WatchFacePackage.swift", "CredentialStore.swift", "HWTAnalyzer.swift",
-                      "HuaweiAuth.swift", "HiChainLite.swift",
+                      "HuaweiAuth.swift", "HiChainLite.swift", "HuaweiFeatures.swift",
                       "Platform/PlatformTypes.swift", "Platform/PlatformIdentity.swift", "Platform/PermissionStore.swift",
+                      "Platform/BackoffPolicy.swift",
                       "Platform/ServiceRegistry.swift", "Platform/ProtocolCodec.swift", "Platform/ServiceRouter.swift",
                       "Platform/AdaptivePollPolicy.swift", "Services/Echo/EchoService.swift"]
         ),

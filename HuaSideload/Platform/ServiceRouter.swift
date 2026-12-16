@@ -21,9 +21,35 @@ final class ServiceRouter {
     var log: (LogKind, String) -> Void
 
     private static let inboxCapacity = 8
+    // A slow service (e.g. an external API request) may occupy at most this many inbox slots,
+    // leaving the rest of the per-package inbox available to unrelated services.
+    private static let serviceInboxCapacity = 4
     private static let dedupeTTLMillis: Int64 = 10 * 60 * 1000
     private static let maxDedupeEntries = 128
-    private static let maxRetiredSessions = 8
+    private static let maxRetiredSessions = 32
+
+    private final class CompletionBox {
+        var continuation: CheckedContinuation<ServicePayload, Never>?
+        var timerTask: Task<Void, Never>?
+        var finished = false
+
+        func setTimer(_ task: Task<Void, Never>) {
+            if finished {
+                task.cancel()
+            } else {
+                timerTask = task
+            }
+        }
+
+        func finish(_ payload: ServicePayload) {
+            guard !finished else { return }
+            finished = true
+            timerTask?.cancel()
+            timerTask = nil
+            continuation?.resume(returning: payload)
+            continuation = nil
+        }
+    }
 
     private final class InFlight {
         let task: Task<ServicePayload, Never>
@@ -32,6 +58,7 @@ final class ServiceRouter {
         let serviceID: String
         let isMutation: Bool
         var superseded = false
+        private var waiters: [UUID: CompletionBox] = [:]
 
         init(task: Task<ServicePayload, Never>, sid: String, epoch: Int, serviceID: String, isMutation: Bool) {
             self.task = task
@@ -39,6 +66,25 @@ final class ServiceRouter {
             self.epoch = epoch
             self.serviceID = serviceID
             self.isMutation = isMutation
+        }
+
+        func addWaiter(_ id: UUID, box: CompletionBox) {
+            waiters[id] = box
+        }
+
+        func removeWaiter(_ id: UUID) {
+            waiters.removeValue(forKey: id)
+        }
+
+        // Cancel the owned service work and immediately release every plan waiter. The service
+        // task itself may ignore cancellation; its eventual result is discarded because the
+        // entry is marked superseded.
+        func abort(_ payload: ServicePayload = .failure(code: .canceled)) {
+            superseded = true
+            task.cancel()
+            let boxes = waiters.values
+            waiters.removeAll()
+            boxes.forEach { $0.finish(payload) }
         }
     }
 
@@ -48,15 +94,16 @@ final class ServiceRouter {
         var retiredOrder: [String] = []
         var epoch = 0
         var activeCount = 0
+        var serviceActive: [String: Int] = [:]
         var tasks: [UUID: InFlight] = [:]
         var reads: [String: InFlight] = [:]
         var activeMutations: [String: InFlight] = [:]
 
-        func retire(_ sid: String) {
+        func retire(_ sid: String, limit: Int) {
             guard !sid.isEmpty, !retiredSIDs.contains(sid) else { return }
             retiredSIDs.insert(sid)
             retiredOrder.append(sid)
-            while retiredOrder.count > 8 {
+            while retiredOrder.count > limit {
                 retiredSIDs.remove(retiredOrder.removeFirst())
             }
         }
@@ -84,10 +131,12 @@ final class ServiceRouter {
     private struct DedupeRecord {
         var entry: DedupeEntry
         var touchedAt: Int64
+        var order: Int64
     }
 
     private var states: [String: PackageState] = [:]
     private var dedupe: [DedupeKey: DedupeRecord] = [:]
+    private var dedupeOrder: Int64 = 0
 
     init(registry: ServiceRegistry,
          permissions: PermissionStore,
@@ -105,8 +154,10 @@ final class ServiceRouter {
     // MARK: - Entry point
 
     /// Returns false only for messages that do not belong to the platform (legacy features).
-    func handle(_ message: [String: Any], from package: String) async -> Bool {
+    /// `claimedFingerprint` is the transport-provided P2P source fingerprint TLV (0x05), if any.
+    func handle(_ message: [String: Any], from package: String, claimedFingerprint: String? = nil) async -> Bool {
         guard message["svc"] != nil else { return false }
+        reconcilePermissions()
 
         guard let svc = message["svc"] as? String, ProtocolCodec.isServiceID(svc),
               let sid = message["sid"] as? String, ProtocolCodec.isSessionID(sid),
@@ -173,7 +224,7 @@ final class ServiceRouter {
             return true
         }
 
-        let status = identityVerifier.status(for: package)
+        let status = identityVerifier.status(for: package, claimedFingerprint: claimedFingerprint)
         let identity: VerifiedAppIdentity?
         switch service.access {
         case .open:
@@ -206,7 +257,7 @@ final class ServiceRouter {
             return true
         }
         if let current = state.currentSID, current != sid {
-            state.retire(current)
+            state.retire(current, limit: Self.maxRetiredSessions)
             state.currentSID = sid
             cancelTasks(in: state, where: { $0.sid != sid })
         } else if state.currentSID == nil {
@@ -218,8 +269,18 @@ final class ServiceRouter {
             await send(.failure(code: .busy), address: address, package: package, deadline: deadline)
             return true
         }
+        if (state.serviceActive[svc] ?? 0) >= Self.serviceInboxCapacity {
+            log(.info, "Service inbox full for \(package)/\(svc); rejecting \(op)")
+            await send(.failure(code: .busy), address: address, package: package, deadline: deadline)
+            return true
+        }
         state.activeCount += 1
-        defer { state.activeCount -= 1 }
+        state.serviceActive[svc, default: 0] += 1
+        defer {
+            state.activeCount -= 1
+            let left = (state.serviceActive[svc] ?? 1) - 1
+            state.serviceActive[svc] = left > 0 ? left : nil
+        }
 
         let now = clock.now()
         let dedupeKey: DedupeKey? = isMutation && cid != nil
@@ -230,7 +291,7 @@ final class ServiceRouter {
             : nil
 
         if let dedupeKey {
-            pruneDedupe(now: now)
+            pruneDedupe(now: now, reserve: dedupe[dedupeKey] == nil ? 1 : 0)
             if let record = dedupe[dedupeKey] {
                 switch record.entry {
                 case .completed(let cached, let at):
@@ -242,7 +303,7 @@ final class ServiceRouter {
                     dedupe.removeValue(forKey: dedupeKey)
                 case .inFlight(let existing):
                     if existing.epoch == state.epoch && existing.sid == sid {
-                        let payload = await waitForShared(existing.task, deadline: deadline)
+                        let payload = await waitForShared(existing, deadline: deadline)
                         if !existing.superseded, state.epoch == existing.epoch, state.currentSID == sid {
                             await send(payload, address: address, package: package, deadline: deadline)
                         }
@@ -266,14 +327,13 @@ final class ServiceRouter {
             let reads = Array(state.reads.values)
             state.reads.removeAll()
             for read in reads {
-                read.superseded = true
-                read.task.cancel()
+                read.abort()
             }
         }
 
         let readKey = isMutation ? nil : readKey(serviceID: svc, op: op, args: args)
         if let readKey, let existing = state.reads[readKey], !existing.superseded {
-            let payload = await waitForShared(existing.task, deadline: deadline)
+            let payload = await waitForShared(existing, deadline: deadline)
             if !existing.superseded, state.epoch == existing.epoch, state.currentSID == sid {
                 await send(payload, address: address, package: package, deadline: deadline)
             }
@@ -288,7 +348,7 @@ final class ServiceRouter {
         state.tasks[token] = entry
         if isMutation {
             state.activeMutations[svc] = entry
-            if let dedupeKey { dedupe[dedupeKey] = DedupeRecord(entry: .inFlight(entry), touchedAt: now) }
+            if let dedupeKey { storeDedupe(dedupeKey, entry: .inFlight(entry), at: now) }
         } else if let readKey {
             state.reads[readKey] = entry
         }
@@ -303,9 +363,9 @@ final class ServiceRouter {
                 if entry.superseded || state.epoch != entry.epoch || payload.errorCode == .canceled
                     || payload.errorCode == .timeout || finishedAt >= deadline.atMillis {
                     // It may have reached the service: never replay it; let fresh state resolve the UI.
-                    dedupe[dedupeKey] = DedupeRecord(entry: .unknown, touchedAt: finishedAt)
+                    storeDedupe(dedupeKey, entry: .unknown, at: finishedAt)
                 } else {
-                    dedupe[dedupeKey] = DedupeRecord(entry: .completed(payload, at: finishedAt), touchedAt: finishedAt)
+                    storeDedupe(dedupeKey, entry: .completed(payload, at: finishedAt), at: finishedAt)
                 }
             }
         }
@@ -335,13 +395,11 @@ final class ServiceRouter {
 
     private func cancelTasks(in state: PackageState, where matches: (InFlight) -> Bool) {
         for entry in state.tasks.values where matches(entry) {
-            entry.superseded = true
-            entry.task.cancel()
+            entry.abort()
         }
         let matchingReads = state.reads.filter { matches($0.value) }
         for entry in matchingReads.values {
-            entry.superseded = true
-            entry.task.cancel()
+            entry.abort()
         }
         // The starting handler cleans up by identity; removing here unblocks a later request immediately.
         let supersededKeys = state.reads.filter { $0.value.superseded }.map(\.key)
@@ -359,57 +417,43 @@ final class ServiceRouter {
 
     // MARK: - Task waiting
 
-    @MainActor
-    private final class CompletionBox {
-        var continuation: CheckedContinuation<ServicePayload, Never>?
-        var finished = false
-
-        func finish(_ payload: ServicePayload) {
-            guard !finished else { return }
-            finished = true
-            continuation?.resume(returning: payload)
-            continuation = nil
-        }
+    // Own task: the router cancels service work when the deadline wins. Shared waiters are
+    // registered on the same in-flight entry so disconnect/supersede can release all of them
+    // immediately even when a service ignores cancellation.
+    private func waitForOwned(_ entry: InFlight, deadline: ServiceDeadline) async -> ServicePayload {
+        await wait(entry: entry, ownsTask: true, deadline: deadline)
     }
 
-    // Own task: the router cancels service work when the deadline wins.
-    private func waitForOwned(_ entry: InFlight, deadline: ServiceDeadline) async -> ServicePayload {
+    // Another request's single-flight read: a waiter timing out must not cancel the shared work.
+    private func waitForShared(_ entry: InFlight, deadline: ServiceDeadline) async -> ServicePayload {
+        await wait(entry: entry, ownsTask: false, deadline: deadline)
+    }
+
+    private func wait(entry: InFlight, ownsTask: Bool, deadline: ServiceDeadline) async -> ServicePayload {
+        if entry.superseded { return .failure(code: .canceled) }
         let remaining = deadline.remainingMillis(clock: clock)
-        guard remaining > 0 else {
-            entry.task.cancel()
+        if remaining <= 0 {
+            if ownsTask { entry.task.cancel() }
             return .failure(code: .timeout)
         }
-        return await withCheckedContinuation { continuation in
+        let waiterID = UUID()
+        let result: ServicePayload = await withCheckedContinuation { continuation in
             let box = CompletionBox()
             box.continuation = continuation
+            entry.addWaiter(waiterID, box: box)
             Task {
                 let payload = await entry.task.value
                 box.finish(payload)
             }
-            Task { [clock] in
+            let timer = Task { [clock] in
                 do { try await clock.sleep(remaining) } catch { return }
-                entry.task.cancel()
+                if ownsTask { entry.task.cancel() }
                 box.finish(.failure(code: .timeout))
             }
+            box.setTimer(timer)
         }
-    }
-
-    // Another request's single-flight read: a waiter timing out must not cancel the shared work.
-    private func waitForShared(_ task: Task<ServicePayload, Never>, deadline: ServiceDeadline) async -> ServicePayload {
-        let remaining = deadline.remainingMillis(clock: clock)
-        guard remaining > 0 else { return .failure(code: .timeout) }
-        return await withCheckedContinuation { continuation in
-            let box = CompletionBox()
-            box.continuation = continuation
-            Task {
-                let payload = await task.value
-                box.finish(payload)
-            }
-            Task { [clock] in
-                do { try await clock.sleep(remaining) } catch { return }
-                box.finish(.failure(code: .timeout))
-            }
-        }
+        entry.removeWaiter(waiterID)
+        return result
     }
 
     // MARK: - Outbound
@@ -432,13 +476,24 @@ final class ServiceRouter {
         }
         guard let outbound else { return }
         let timeout = Int(max(1, min(remaining, Int64(Int32.max))))
-        _ = await outbound.sendPlatformMessage(data, to: package, timeoutMillis: timeout)
+        let delivered = await outbound.sendPlatformMessage(data, to: package, timeoutMillis: timeout)
+        if !delivered {
+            log(.error, "Platform response \(address.svc)/id=\(address.id) could not be sent to \(package)")
+        }
     }
 
     // MARK: - Helpers
 
     func knownStatuses() -> [AppIdentityStatus] {
-        knownPackages.sorted().map { identityVerifier.status(for: $0) }
+        reconcilePermissions()
+        let packages = Set(knownPackages).union(identityVerifier.installedPackages ?? [])
+        return identityVerifier.installedStatuses(for: Array(packages))
+    }
+
+    // Keep persisted per-app grants in sync with installed identities and registered services.
+    func reconcilePermissions() {
+        guard let identities = identityVerifier.knownIdentities else { return }
+        permissions.retain(identities: identities, serviceIDs: Set(registry.services.map(\.id)))
     }
 
     private func readKey(serviceID: String, op: String, args: [String: Any]) -> String {
@@ -446,19 +501,27 @@ final class ServiceRouter {
         return "\(serviceID)|\(op)|\(argsText)"
     }
 
-    private func pruneDedupe(now: Int64) {
+    private func storeDedupe(_ key: DedupeKey, entry: DedupeEntry, at now: Int64) {
+        dedupeOrder &+= 1
+        dedupe[key] = DedupeRecord(entry: entry, touchedAt: now, order: dedupeOrder)
+    }
+
+    private func pruneDedupe(now: Int64, reserve: Int = 0) {
         dedupe = dedupe.filter { _, record in
             if case .inFlight = record.entry { return true }
             return now - record.touchedAt <= Self.dedupeTTLMillis
         }
-        guard dedupe.count > Self.maxDedupeEntries else { return }
-        var removable: [(key: DedupeKey, touchedAt: Int64)] = []
+        let target = max(0, Self.maxDedupeEntries - max(0, reserve))
+        guard dedupe.count > target else { return }
+        var removable: [(key: DedupeKey, touchedAt: Int64, order: Int64)] = []
         for (key, record) in dedupe {
             if case .inFlight = record.entry { continue }
-            removable.append((key, record.touchedAt))
+            removable.append((key, record.touchedAt, record.order))
         }
-        removable.sort { $0.touchedAt < $1.touchedAt }
-        var overflow = dedupe.count - Self.maxDedupeEntries
+        removable.sort { lhs, rhs in
+            lhs.touchedAt != rhs.touchedAt ? lhs.touchedAt < rhs.touchedAt : lhs.order < rhs.order
+        }
+        var overflow = dedupe.count - target
         for item in removable where overflow > 0 {
             dedupe.removeValue(forKey: item.key)
             overflow -= 1

@@ -23,21 +23,39 @@ final class PlatformFeature: WatchFeature {
     private var serviceHost: PlatformServiceHost?
     let registry: ServiceRegistry
     let router: ServiceRouter
+    private let identityVerifier: InstalledAppIdentityVerifier
 
     // Generic: handles only messages that carry a "svc" field; legacy hello is left to HelloFeature.
     var watchPackages: [String] { [] }
 
     init() {
-        let packages = Set(WatchAppCatalog.all.map(\.package) + ImportedWatchApps.load().map(\.package))
+        let installed = Self.currentInstalledFingerprints()
+        let packages = Set(installed.keys)
+        let verifier = InstalledAppIdentityVerifier(installed: installed)
         let registry = ServiceRegistry(services: [EchoService()])
         let router = ServiceRouter(
             registry: registry,
             permissions: PermissionStore(),
-            identityVerifier: InstalledAppIdentityVerifier(knownPackages: packages),
+            identityVerifier: verifier,
             knownPackages: packages
         )
         self.registry = registry
         self.router = router
+        self.identityVerifier = verifier
+    }
+
+    // package -> expected P2P fingerprints derived from bundled + imported .bin files.
+    // Read at startup and when the imported-app catalog changes; never on the request path.
+    private static func currentInstalledFingerprints() -> [String: Set<String>] {
+        var installed: [String: Set<String>] = [:]
+        for app in WatchAppCatalog.all + ImportedWatchApps.load() {
+            var fingerprints = installed[app.package] ?? []
+            if let fingerprint = app.fingerprint, !fingerprint.isEmpty {
+                fingerprints.insert(fingerprint)
+            }
+            installed[app.package] = fingerprints
+        }
+        return installed
     }
 
     func attach(to host: WatchFeatureHost) {
@@ -46,9 +64,19 @@ final class PlatformFeature: WatchFeature {
         serviceHost = adapter
         router.outbound = self
         router.log = { [weak adapter] kind, text in adapter?.log(kind, text) }
+        refreshInstalledApps()
         for service in registry.services {
             service.attach(host: adapter, registry: registry)
         }
+    }
+
+    func watchAppsChanged() {
+        refreshInstalledApps()
+    }
+
+    private func refreshInstalledApps() {
+        identityVerifier.refresh(installed: Self.currentInstalledFingerprints())
+        router.reconcilePermissions()
     }
 
     func watchPaired() {
@@ -61,6 +89,10 @@ final class PlatformFeature: WatchFeature {
 
     func handle(_ message: [String: Any], from package: String) async -> Bool {
         await router.handle(message, from: package)
+    }
+
+    func handle(_ message: [String: Any], from package: String, sourceFingerprint: String?) async -> Bool {
+        await router.handle(message, from: package, claimedFingerprint: sourceFingerprint)
     }
 
     func sections() -> AnyView {

@@ -23,7 +23,21 @@ final class WatchAppBridge {
     private var queue: Task<Void, Never>?
     private(set) var lastContact: Date?
 
+    // Platform responses are serialized per watch package too: the watch keeps one request
+    // in flight, but duplicate/coalesced reads or retries can still produce two responses.
+    // Waiting behind a previous platform send counts against the caller's own deadline.
+    private struct PlatformTail {
+        let id: UUID
+        let task: Task<Bool, Never>
+    }
+    private static let maxPlatformPending = 8
+    private var platformTail: PlatformTail?
+    private var platformPending = 0
+
     var onMessage: (([String: Any]) -> Void)?
+    // Preferred over onMessage: also carries the transport source fingerprint TLV (if any)
+    // so the platform can verify app identity for per-app services.
+    var onMessageWithIdentity: (([String: Any], String?) -> Void)?
 
     init(session: HuaweiSession, watchPackage: String, watchFingerprint: String, log: @escaping (LogKind, String) -> Void) {
         self.session = session
@@ -40,22 +54,37 @@ final class WatchAppBridge {
     func reset() {
         queue?.cancel()
         queue = nil
+        platformTail?.task.cancel()
+        platformTail = nil
+        platformPending = 0
         lastContact = nil
     }
 
-    func receive(from source: String, data: [UInt8]) {
+    func receive(from source: String, data: [UInt8], sourceFingerprint: String? = nil, destinationFingerprint: String? = nil) {
         guard let json = try? JSONSerialization.jsonObject(with: Data(data)) as? [String: Any], json["t"] is String else {
             log(.error, L("Unreadable message from a watch app: ", "Saat uygulamasından anlaşılmayan mesaj: ") + String(decoding: data.prefix(120), as: UTF8.self))
             return
         }
         // Platform protocol frames have an exact UTF-8 byte ceiling. Only these messages are
         // rejected here; legacy feature messages keep their previous lenient behaviour.
-        if json["svc"] != nil, data.count > Self.maxMessageBytes {
-            log(.error, "Watch app platform message from \(source) is \(data.count) bytes; limit \(Self.maxMessageBytes)")
-            return
+        if json["svc"] != nil {
+            if data.count > Self.maxMessageBytes {
+                log(.error, "Watch app platform message from \(source) is \(data.count) bytes; limit \(Self.maxMessageBytes)")
+                return
+            }
+            // Record an unexpected destination fingerprint for diagnostics, but do not drop the
+            // frame: routing is by source package and the BLE link is already paired/encrypted.
+            // Only the source fingerprint can unlock per-app services, and that gate fails closed.
+            if !InstalledAppIdentityVerifier.addressesPhone(destinationFingerprint, phoneFingerprint: Self.phoneFingerprint) {
+                log(.info, "Platform message from \(source) carries a different destination fingerprint; using source identity only")
+            }
         }
         lastContact = Date()
-        onMessage?(json)
+        if let onMessageWithIdentity {
+            onMessageWithIdentity(json, sourceFingerprint)
+        } else {
+            onMessage?(json)
+        }
     }
 
     // Messages go one at a time, each after the previous one was acknowledged
@@ -122,7 +151,29 @@ final class WatchAppBridge {
             log(.error, "Platform response is not a JSON object")
             return false
         }
-        return await deliver(Array(data), type: json["t"] as? String ?? "res", timeout: max(0.001, timeout))
+        guard platformPending < Self.maxPlatformPending else {
+            log(.error, "Platform send queue full for \(watchPackage); response dropped")
+            return false
+        }
+        let bytes = Array(data)
+        let type = json["t"] as? String ?? "res"
+        let boundedTimeout = max(0.001, timeout)
+        let deadline = Date().addingTimeInterval(boundedTimeout)
+        let previous = platformTail?.task
+        let token = UUID()
+        platformPending += 1
+        let task = Task<Bool, Never> { [weak self] in
+            await previous?.value
+            guard !Task.isCancelled, let self else { return false }
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0.001 else { return false }
+            return await self.deliver(bytes, type: type, timeout: remaining)
+        }
+        platformTail = PlatformTail(id: token, task: task)
+        let delivered = await task.value
+        platformPending = max(0, platformPending - 1)
+        if platformTail?.id == token { platformTail = nil }
+        return delivered
     }
 
     @discardableResult

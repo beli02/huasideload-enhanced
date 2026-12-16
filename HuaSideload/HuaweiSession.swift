@@ -100,8 +100,12 @@ final class HuaweiSession {
     private(set) var lastUploadResultStatus: Int?
 
     // P2P: replies are matched by sequence number (HuaweiBaseP2PService.waitPackets)
+    private struct P2PWaiter {
+        let continuation: CheckedContinuation<P2P.Message, Error>
+        let timer: Task<Void, Never>
+    }
     private var p2pSequence: UInt16 = 1
-    private var p2pWaiters: [UInt16: CheckedContinuation<P2P.Message, Error>] = [:]
+    private var p2pWaiters: [UInt16: P2PWaiter] = [:]
 
     // The watch reports progress while installing an uploaded app (percent, 102 installed, 103 failed)
     var onAppInstallStatus: ((Int, String) -> Void)?
@@ -114,6 +118,9 @@ final class HuaweiSession {
 
     // P2P data from apps on the watch (source package, data)
     var onAppMessage: ((String, [UInt8]) -> Void)?
+    // Same as onAppMessage plus transport fingerprint TLVs (source/destination, optional).
+    // When set, it is used instead of onAppMessage so identity metadata is never dropped.
+    var onAppMessageWithIdentity: ((String, String?, String?, [UInt8]) -> Void)?
 
     // The watch asks for the title and artist of an uploaded music file (index, file name)
     var onMusicFileInfo: ((Int, String) -> Void)?
@@ -149,7 +156,10 @@ final class HuaweiSession {
         finishUpload(HuaweiSessionError.disconnected)
         let p2p = p2pWaiters
         p2pWaiters.removeAll()
-        p2p.values.forEach { $0.resume(throwing: HuaweiSessionError.disconnected) }
+        p2p.values.forEach { waiter in
+            waiter.timer.cancel()
+            waiter.continuation.resume(throwing: HuaweiSessionError.disconnected)
+        }
         link = nil
         isPaired = false
         sessionKey = nil
@@ -1088,19 +1098,22 @@ final class HuaweiSession {
                               sourceFingerprint: sourceFingerprint, destinationFingerprint: destinationFingerprint, data: data)
         let frames = try frames(P2P.serviceId, P2P.commandId, tlv, encrypted: true, sliced: true)
         return try await withCheckedThrowingContinuation { continuation in
-            p2pWaiters[sequence] = continuation
-            frames.forEach(writeFrame)
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(timeout))
-                self?.p2pWaiters.removeValue(forKey: sequence)?.resume(throwing: HuaweiSessionError.timeout("P2P \(destination)"))
+            let timer = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
+                guard !Task.isCancelled, let self,
+                      let waiter = self.p2pWaiters.removeValue(forKey: sequence) else { return }
+                waiter.continuation.resume(throwing: HuaweiSessionError.timeout("P2P \(destination)"))
             }
+            p2pWaiters[sequence] = P2PWaiter(continuation: continuation, timer: timer)
+            frames.forEach(writeFrame)
         }
     }
 
     private func handleP2P(_ message: P2P.Message) {
         // A data message started by the watch may carry the same sequence number as one of our pending requests; it is not a reply
         if message.kind != P2P.Kind.data, let waiter = p2pWaiters.removeValue(forKey: message.sequence) {
-            waiter.resume(returning: message)
+            waiter.timer.cancel()
+            waiter.continuation.resume(returning: message)
             return
         }
         // Ping/data started by the watch: acknowledge like HuaweiBaseP2PService.handlePacket
@@ -1108,8 +1121,14 @@ final class HuaweiSession {
         let code = message.kind == P2P.Kind.ping ? P2P.Code.pingReply : P2P.Code.ok
         send(P2P.serviceId, P2P.commandId, P2P.request(kind: P2P.Kind.ack, sequence: message.sequence,
                                                        source: message.destination, destination: message.source, code: code))
-        if message.kind == P2P.Kind.data, let data = message.data, let onAppMessage {
-            onAppMessage(message.source, data)
+        if message.kind == P2P.Kind.data, let data = message.data {
+            if let onAppMessageWithIdentity {
+                onAppMessageWithIdentity(message.source, message.sourceFingerprint, message.destinationFingerprint, data)
+            } else if let onAppMessage {
+                onAppMessage(message.source, data)
+            } else {
+                log(.info, "P2P data: \(message.source) -> \(message.destination)")
+            }
         } else {
             log(.info, "P2P \(message.kind == P2P.Kind.ping ? "ping" : "data"): \(message.source) -> \(message.destination)")
         }

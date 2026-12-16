@@ -33,37 +33,61 @@ struct PlatformSettingsView: View {
         }
 
         Section {
-            let verified = router.knownStatuses().compactMap(\.verifiedIdentity)
+            let statuses = router.knownStatuses()
             let perAppServices = registry.services.filter { $0.access == .perApp }
-            if verified.isEmpty {
-                Text(L("No verified watch apps yet. Sensitive services stay blocked for every app until its identity can be verified from the watch connection; package names alone are never accepted.",
-                       "Henüz doğrulanmış saat uygulaması yok. Uygulama kimliği saat bağlantısından doğrulanana kadar hassas hizmetler tüm uygulamalara kapalıdır; paket adı tek başına kabul edilmez."))
+            if statuses.isEmpty {
+                Text(L("No watch apps known yet. Sensitive services stay blocked for every app until its identity can be verified from the watch connection; package names alone are never accepted.",
+                       "Henüz bilinen saat uygulaması yok. Uygulama kimliği saat bağlantısından doğrulanana kadar hassas hizmetler tüm uygulamalara kapalıdır; paket adı tek başına kabul edilmez."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(verified, id: \.self) { identity in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(identity.package)
-                        Text(L("Verified certificate ", "Doğrulanmış sertifika ") + String(identity.certificateFingerprint.prefix(16)) + "…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(perAppServices, id: \.id) { service in
-                        Toggle(service.displayName, isOn: Binding(
-                            get: { router.permissions.isGranted(identity, .perApp, serviceID: service.id) },
-                            set: {
-                                router.permissions.setGrant($0, identity: identity, serviceID: service.id)
-                                permissionRevision &+= 1
+                ForEach(statuses, id: \.package) { status in
+                    switch status {
+                    case .verified(let identity):
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(identity.package)
+                            Text(L("Verified certificate ", "Doğrulanmış sertifika ") + String(identity.certificateFingerprint.prefix(16)) + "…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        if perAppServices.isEmpty {
+                            Text(L("No per-app services are registered yet.", "Henüz uygulama başına hizmet kayıtlı değil."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(perAppServices, id: \.id) { service in
+                                Toggle(service.displayName, isOn: Binding(
+                                    get: { router.permissions.isGranted(identity, .perApp, serviceID: service.id) },
+                                    set: {
+                                        router.permissions.setGrant($0, identity: identity, serviceID: service.id)
+                                        permissionRevision &+= 1
+                                    }
+                                ))
                             }
-                        ))
+                        }
+                    case .unverified(let package):
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(package)
+                            Text(L("Unverified — sensitive services stay blocked until this app's identity is verified from the watch connection.",
+                                   "Doğrulanmadı — bu uygulamanın kimliği saat bağlantısından doğrulanana kadar hassas hizmetler kapalıdır."))
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                    case .unknown(let package):
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(package)
+                            Text(L("Not installed — no sensitive access.", "Yüklü değil — hassas erişim yok."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
         } header: {
             Text(L("App permissions", "Uygulama izinleri"))
         } footer: {
-            Text(L("Sensitive services are off for each app until you allow them here. A changed certificate or a reinstalled app must be approved again.",
-                   "Hassas hizmetler burada izin verene kadar her uygulama için kapalıdır. Değişen sertifika veya yeniden kurulan uygulama tekrar onaylanmalıdır."))
+            Text(L("Sensitive services are off for each verified app until you allow them here. Unverified apps cannot be granted access. A changed certificate or a reinstalled app must be approved again.",
+                   "Hassas hizmetler burada izin verene kadar her doğrulanmış uygulama için kapalıdır. Doğrulanmamış uygulamalara izin verilemez. Değişen sertifika veya yeniden kurulan uygulama tekrar onaylanmalıdır."))
         }
     }
 }
