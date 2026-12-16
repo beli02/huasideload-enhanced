@@ -37,9 +37,9 @@ actually happened.
 - **Checkpoint 10: idle-iPhone playback recovery — complete in code and
   automated tests; test IPA built; physical hardware result pending** (see
   below).
-- **Checkpoint 11: WatchPlayer 1.0.9 UI pass — complete in code and automated
-  tests; signed watch binary built; Fit 4 touch/crown/seek verification
-  pending** (see below).
+- **Checkpoint 11: WatchPlayer UI pass — complete in code and automated
+  tests; signed 1.0.10 watch binary and updated IPA built; Fit 4
+  touch/crown/seek verification pending** (see below).
 
 ## Checkpoint 8 (C7) — Spotify authentication, adaptive service and watch player
 
@@ -615,6 +615,37 @@ selection; draggable seek with timestamp preview and one command; paused/idle/
 error/long-title overlap; crown volume focus, volume changes, and `novol`
 limitation. The user confirmed that starting one song from iPhone Control
 Center makes WatchPlayer work; preserve that working path.
+
+## Checkpoint 11a — 1.0.10 seek and volume corrections
+
+Date: 2026-12-17, after the first Fit 4 pass. Back navigation and 72px rows were
+confirmed good. Two follow-ups:
+
+- **Seek:** the Lite slider now uses a literal 0–100 percentage range instead of
+  binding `max` to the track duration. The watch converts the thumb percentage
+  to milliseconds for the single debounced existing `seek`; this removes the
+  one-direction/end-stop behaviour seen with the duration-valued slider. The
+  timestamp preview, drag lockout of polling/interpolation, and restore-on-
+  rejection behavior are unchanged.
+- **Volume:** `supports_volume=false` is no longer treated as final when Spotify
+  still reports a real `volume_percent`. The watch enables the volume view when
+  either signal is usable, and the phone allows one `vol` attempt instead of
+  rejecting locally; Spotify's `novol` response remains the authoritative
+  limitation. This requires phone code, so the IPA was rebuilt.
+
+**Validation:** Swift `swift test` **182 passed, 0 failed** (volume-known case),
+watch **23 passed, 0 failed**; legacy-Lite compile **0 warnings**; signed
+WatchPlayer 1.0.10 SHA-256
+`033b7fc89b2e56eae28346bdc68e37077757c9a8e7f565e94593fe663518e141`;
+1.0.9 rollback SHA-256
+`14020d83dd26aeca32446df869df41ab19072daf25d9693356789c66eba2f812`.
+IPA `build/HuaSideload-1.5.3-spotify-1.0.10-unsigned.ipa` SHA-256
+`8e721dc85733ec8c767388d4394b5059bb0b5cd494829ab348518e22f2ea5d0e`.
+
+**Hardware pending:** drag seek left and right across the full track; tap the
+track at an arbitrary point; verify exactly one seek after release and the
+preview timestamp; try crown volume now that a known `volume_percent` is
+allowed, and report the Spotify rejection if `vol` is still unsupported.
 
 ## Checkpoint 1 — discovery and baseline
 

@@ -110,3 +110,12 @@ seek slider and crown-focus volume view. No watch or Bluetooth needed.
   the phone's `supports_volume`/`volume_percent` snapshot.
 - Keeps the existing logo, page structure, transport controls, device
   selection, Library, auth, pairing and BLE behavior.
+
+
+## 1.0.10 follow-up (2026-12-17)
+
+- Seek uses a literal 0–100 Lite slider; the watch converts the thumb percentage
+  to track milliseconds and sends one debounced `seek`.
+- Volume is offered when either `supports_volume` is true or a real
+  `volume_percent` is present. The phone attempts one `vol` and reports
+  Spotify's `novol` rejection instead of deciding locally.

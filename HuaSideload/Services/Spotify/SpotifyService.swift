@@ -600,7 +600,10 @@ final class SpotifyService: CompanionService, ObservableObject {
                 guard let volume = intArg(args["v"]), (0...100).contains(volume) else {
                     throw SpotifyAPIError.badArguments
                 }
-                if lastPlayback?.state.supportsVolume == false {
+                // Some Spotify Connect devices report supports_volume=false while still
+                // exposing volume_percent. Try the command and let Spotify reject it; only
+                // skip the network when there is no volume information at all.
+                if let cache = lastPlayback, cache.state.supportsVolume == false, cache.state.volume < 0 {
                     throw SpotifyAPIError.noVolume
                 }
                 _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in

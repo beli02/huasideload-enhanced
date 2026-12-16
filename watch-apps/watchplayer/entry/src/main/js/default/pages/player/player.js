@@ -75,6 +75,7 @@ export default {
         this.draggingSeek = false;
         this.seekTimer = null;
         this.seekInFlight = false;
+        this.seekTargetMs = 0;
         var that = this;
         try {
             companion.openSession();
@@ -306,7 +307,7 @@ export default {
             if (!this.draggingSeek) {
                 this.seekDisabled = view.seekDisabled || this.busy;
                 this.elapsedText = view.elapsedText;
-                this.seekValue = view.progressAnchor;
+                this.seekValue = viewLib.progressPercent(view, view.progressAnchor);
                 this.progressWidth = view.progressWidth;
             }
             this.durationText = view.durationText;
@@ -474,7 +475,7 @@ export default {
             that.elapsedText = interp.elapsedText;
             that.durationText = interp.durationText;
             that.progressWidth = interp.progressWidth;
-            that.seekValue = interp.elapsedMs;
+            that.seekValue = viewLib.progressPercent(that.view, interp.elapsedMs);
         }, 1000);
     },
 
@@ -622,8 +623,9 @@ export default {
         }
         this.draggingSeek = true;
         this.err = '';
-        this.seekValue = Math.max(0, Math.min(this.durationMs, Math.round(target)));
-        var preview = viewLib.seekPreview(this.view, this.seekValue);
+        this.seekValue = Math.max(0, Math.min(100, Math.round(target)));
+        this.seekTargetMs = viewLib.seekTargetMs(this.view, this.seekValue);
+        var preview = viewLib.seekPreview(this.view, this.seekTargetMs);
         this.elapsedText = preview.elapsedText;
         this.durationText = preview.durationText;
         this.progressWidth = preview.progressWidth;
@@ -648,7 +650,7 @@ export default {
         this.busy = true;
         this.seekInFlight = true;
         this.hintText = 'Seeking...';
-        this.sendCommand('seek', this.deviceArgs({ p: this.seekValue }));
+        this.sendCommand('seek', this.deviceArgs({ p: this.seekTargetMs }));
     },
 
     onSeekResult(result) {
@@ -684,7 +686,8 @@ export default {
         this.elapsedText = actual.elapsedText;
         this.durationText = actual.durationText;
         this.progressWidth = actual.progressWidth;
-        this.seekValue = actual.elapsedMs;
+        this.seekValue = viewLib.progressPercent(this.view, actual.elapsedMs);
+        this.seekTargetMs = actual.elapsedMs;
         this.seekDisabled = this.view.seekDisabled;
     },
 

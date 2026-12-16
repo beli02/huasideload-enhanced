@@ -23,7 +23,7 @@
     <text class="device">{{deviceLine}}</text>
 
     <div class="progresswrap">
-      <slider class="seek" min="0" max="{{durationMs}}" value="{{seekValue}}"
+      <slider class="seek" min="0" max="100" value="{{seekValue}}"
               onchange="onSeekChange"></slider>
       <div class="timerow">
         <text class="time">{{elapsedText}}</text>

@@ -136,6 +136,7 @@ function readyView(data, nowMs, previous) {
     var stale = num(data.st, 0) === 1;
     var duration = Math.max(0, num(data.du, 0));
     var progress = clamp(num(data.po, 0), 0, duration > 0 ? duration : num(data.po, 0));
+    var volume = num(data.vo, -1);
     var view = {
         mode: 'ready',
         showPlayer: true,
@@ -148,8 +149,10 @@ function readyView(data, nowMs, previous) {
         duration: duration,
         durationMs: duration,
         progressAnchor: progress,
-        volume: num(data.vo, -1),
-        supportsVolume: num(data.xp, 0) === 1,
+        volume: volume,
+        // Some Spotify Connect devices report supports_volume=false while still exposing a
+        // real volume_percent. Allow the view to try; the vol command is the authority.
+        supportsVolume: num(data.xp, 0) === 1 || volume >= 0,
         seekDisabled: !!(x & 16) || duration <= 0,
         anchorAt: nowMs,
         nx: Math.max(0, num(data.nx, 0)),
@@ -260,6 +263,20 @@ function interpolate(view, nowMs) {
 
 // Preview a seek target without moving the stored anchor. The player shows this while the
 // slider is being dragged; a single debounced seek command is sent when changes stop.
+function progressPercent(view, ms) {
+    if (!view || !view.duration || view.duration <= 0) {
+        return 0;
+    }
+    return clamp(Math.floor((num(ms, 0) / view.duration) * 100), 0, 100);
+}
+
+function seekTargetMs(view, percent) {
+    if (!view || !view.duration || view.duration <= 0) {
+        return 0;
+    }
+    return Math.round((clamp(num(percent, 0), 0, 100) / 100) * view.duration);
+}
+
 function seekPreview(view, targetMs) {
     if (!view || view.mode !== 'ready' || view.seekDisabled) {
         return interpolate(view, Date.now());
@@ -350,6 +367,8 @@ export default {
     snapshotView: snapshotView,
     interpolate: interpolate,
     seekPreview: seekPreview,
+    progressPercent: progressPercent,
+    seekTargetMs: seekTargetMs,
     trackLabel: trackLabel,
     pageHasMore: pageHasMore,
     pageItems: pageItems,

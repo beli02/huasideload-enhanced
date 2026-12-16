@@ -1245,7 +1245,7 @@ test('Seek slider is wide and debounced; volume view owns crown focus', async ()
     const playerJs = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages/player/player.js'), 'utf8');
     const playerCss = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages/player/player.css'), 'utf8');
     assert.ok(playerHml.includes('<slider') && playerHml.includes('onSeekChange') &&
-              playerHml.includes('max="{{durationMs}}"'), 'Now Playing must use a duration slider');
+              playerHml.includes('max="100"'), 'Now Playing must use a duration slider');
     assert.ok(!playerHml.includes('class="bar"'), 'the thin progress bar must be gone');
     assert.ok(/\.seek\s*\{[^}]*width:\s*35[0-9]px[^}]*height:\s*(4[0-9]|[5-9][0-9])px/s.test(playerCss),
         'seek slider must be wide with a large touch area');
@@ -1284,8 +1284,12 @@ test('Snapshot exposes volume and seek restrictions; seek preview clamps to dura
         assert.equal(preview.durationText, '3:00');
         assert.ok(preview.progressWidth > 0);
         assert.equal(viewLib.seekPreview(ready, 900_000).elapsedText, '3:00');
+        assert.equal(viewLib.progressPercent(ready, 90_000), 50);
+        assert.equal(viewLib.seekTargetMs(ready, 50), 90_000);
         const restricted = viewLib.snapshotView(Object.assign({}, base, { x: 16 }), 1000);
         assert.equal(restricted.seekDisabled, true);
+        const volumeOnly = viewLib.snapshotView(Object.assign({}, base, { xp: 0, vo: 37 }), 1000);
+        assert.equal(volumeOnly.supportsVolume, true, 'a known volume_percent allows trying vol');
         const noVolume = viewLib.snapshotView(Object.assign({}, base, { xp: 0, vo: -1 }), 1000);
         assert.equal(noVolume.supportsVolume, false);
         assert.equal(noVolume.volume, -1);

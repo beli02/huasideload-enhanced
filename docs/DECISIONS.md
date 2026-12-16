@@ -349,3 +349,14 @@ Short, dated architectural/product decisions. The full reasoning lives in
   existing `vol` command and snapshot `supports_volume`/`volume_percent`;
   unsupported or rejected volume is reported, never assumed. Touch size and
   crown behavior remain unverified until the Fit 4 hardware test.
+
+## 2026-12-17 — 1.0.10 seek/volume correction
+
+- **D-035 — Use a 0–100 percentage slider and let Spotify decide volume.**
+  Binding the Lite slider `max` to track milliseconds produced an unusable
+  one-direction/end-stop gesture; the watch now uses a literal 0–100 range and
+  converts the percentage to milliseconds for one debounced `seek`.
+  `supports_volume=false` with a known `volume_percent` is not treated as proof
+  that volume is unavailable: the watch offers the volume view and the phone
+  allows one `vol` call, with `novol` still reported as the authoritative
+  limitation.

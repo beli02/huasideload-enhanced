@@ -1268,9 +1268,11 @@ final class SpotifyServiceTests: XCTestCase {
         XCTAssertEqual(expiredNext.errorCode, .timeout)
         XCTAssertEqual(transport.requests.count, countBefore)
 
-        // supports_volume false -> novol without network.
+        // No supports_volume and no volume_percent -> novol without network.
         let noVol = makeServiceFixture { request in
-            if request.url.path.hasSuffix("/me/player") { return makeJSONResponse(playbackJSON(supportsVolume: false)) }
+            if request.url.path.hasSuffix("/me/player") {
+                return makeJSONResponse(playbackJSON(volume: -1, supportsVolume: false))
+            }
             return emptyResponse()
         }
         seedValidTokens(noVol.3)
@@ -1278,8 +1280,25 @@ final class SpotifyServiceTests: XCTestCase {
         _ = await noVol.0.handle(request("enter"), context: ctxVol())
         let beforeVol = noVol.2.requests.count
         let volResult = await noVol.0.handle(request("vol", args: ["v": 50], cid: "cmd00023"), context: ctxVol())
-        XCTAssertEqual(volResult.errorCode, .novol)
+        XCTAssertEqual(volResult.errorCode, ServiceErrorCode.novol)
         XCTAssertEqual(noVol.2.requests.count, beforeVol)
+
+        // supports_volume=false but a real volume_percent exists: try vol once and let
+        // Spotify be the authority instead of rejecting it locally.
+        let volumeOnly = makeServiceFixture { request in
+            if request.url.path.hasSuffix("/me/player/volume") { return emptyResponse(status: 204) }
+            if request.url.path.hasSuffix("/me/player") {
+                return makeJSONResponse(playbackJSON(volume: 55, supportsVolume: false))
+            }
+            if request.url.path.hasSuffix("/me/library/contains") { return makeJSONResponse([false]) }
+            return emptyResponse()
+        }
+        seedValidTokens(volumeOnly.3)
+        let ctxVolumeOnly = { makeContext(clock: volumeOnly.6.clock, deadlineMillis: 7000) }
+        _ = await volumeOnly.0.handle(request("enter"), context: ctxVolumeOnly())
+        let volumeOnlyResult = await volumeOnly.0.handle(request("vol", args: ["v": 50], cid: "cmd00024"), context: ctxVolumeOnly())
+        XCTAssertTrue(volumeOnlyResult.isSuccess)
+        XCTAssertEqual(queryValues(volumeOnly.2.requests(matchingPath: "/me/player/volume").last!.url)["volume_percent"], "50")
         _ = requestsLog; _ = budget; _ = disallowPause
     }
 
