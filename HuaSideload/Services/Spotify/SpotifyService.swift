@@ -350,11 +350,23 @@ final class SpotifyService: CompanionService, ObservableObject {
         let latched = volumeLatch.contains(device.id)
         let known = device.supportsVolume || device.volume >= 0
         let supported = known && !latched && !device.isRestricted
-        return ["di": ProtocolCodec.truncateUTF8(device.id, maxBytes: 64),
+        // Preserve the valid Spotify Connect id intact; volstate, write and readback must
+        // refer to the exact same device.
+        return ["di": device.id,
                 "dn": ProtocolCodec.truncateUTF8(device.name, maxBytes: 60),
                 "vo": device.volume,
                 "xp": supported ? 1 : 0,
                 "la": latched ? 1 : 0]
+    }
+
+    private func unverifiedVolumePayload(for device: SpotifyDeviceSummary, requested: Int) -> [String: Any] {
+        ["di": device.id,
+         "dn": ProtocolCodec.truncateUTF8(device.name, maxBytes: 60),
+         "vo": -1,
+         "xp": (device.supportsVolume || device.volume >= 0) && !device.isRestricted ? 1 : 0,
+         "la": volumeLatch.contains(device.id) ? 1 : 0,
+         "uv": 1,
+         "rq": requested]
     }
 
     // Resolves the exact Connect device used for capability, write and readback. An explicit
@@ -362,16 +374,17 @@ final class SpotifyService: CompanionService, ObservableObject {
     // the active device is resolved once and its id is then reused for the write.
     private func resolveVolumeDevice(requestedID: String?, budget: SpotifyBudget) async throws -> SpotifyDeviceSummary {
         let devices = try await fetchDeviceSummaries(budget: budget)
+        let candidate: SpotifyDeviceSummary?
         if let requestedID, !requestedID.isEmpty {
-            guard let device = devices.first(where: { $0.id == requestedID }) else {
-                throw SpotifyAPIError.noDevice
-            }
-            return device
+            guard SpotifyConfig.isValidDeviceID(requestedID) else { throw SpotifyAPIError.badArguments }
+            candidate = devices.first(where: { $0.id == requestedID })
+        } else {
+            candidate = devices.first(where: { $0.isActive })
         }
-        guard let active = devices.first(where: { $0.isActive }) else {
+        guard let device = candidate, SpotifyConfig.isValidDeviceID(device.id) else {
             throw SpotifyAPIError.noDevice
         }
-        return active
+        return device
     }
 
     private func handleVolumeState(args: [String: Any], budget: SpotifyBudget) async -> ServicePayload {
@@ -417,16 +430,22 @@ final class SpotifyService: CompanionService, ObservableObject {
                 return failurePayload(.noVolume, op: "vol")
             }
             // Read back from the same resolved device, never from the active playback snapshot.
+            // The PUT was accepted: if readback is unavailable, report unverified instead of
+            // failing the write or substituting a value from another device.
             do {
                 let after = try await fetchDeviceSummaries(budget: budget)
                 guard let verified = after.first(where: { $0.id == target.id }), verified.volume >= 0 else {
-                    host?.log(.info, "Spotify vol readback unavailable device=\(sanitizeLogToken(target.name))")
-                    return .failure(code: .volfail)
+                    host?.log(.info, "Spotify vol accepted readback unavailable device=\(sanitizeLogToken(target.name)) requested=\(volume)")
+                    return .ok(unverifiedVolumePayload(for: target, requested: volume))
                 }
                 host?.log(.info, "Spotify vol ok device=\(sanitizeLogToken(verified.name)) before=\(target.volume) requested=\(volume) readback=\(verified.volume)")
                 return .ok(volumePayload(for: verified))
             } catch let error as SpotifyAPIError {
-                return failurePayload(error, op: "vol")
+                host?.log(.info, "Spotify vol accepted readback failed device=\(sanitizeLogToken(target.name)) \(failureDiagnostics(error)) requested=\(volume)")
+                return .ok(unverifiedVolumePayload(for: target, requested: volume))
+            } catch {
+                host?.log(.info, "Spotify vol accepted readback failed device=\(sanitizeLogToken(target.name)) requested=\(volume)")
+                return .ok(unverifiedVolumePayload(for: target, requested: volume))
             }
         } catch let error as SpotifyAPIError {
             return failurePayload(error, op: "vol")

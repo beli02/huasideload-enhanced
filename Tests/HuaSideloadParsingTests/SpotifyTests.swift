@@ -1463,6 +1463,134 @@ final class SpotifyServiceTests: XCTestCase {
         XCTAssertEqual(writes.count, 1)
     }
 
+    func testVolumeRejectsMissingOrInvalidResolvedIDsBeforePut() async {
+        for badID in ["", "bad id", String(repeating: "x", count: 201)] {
+            var volumeWrites = 0
+            let fixture = makeServiceFixture { request in
+                if request.url.path.hasSuffix("/me/player/devices") {
+                    return makeJSONResponse(["devices": [
+                        ["id": badID, "name": "Broken", "type": "Speaker", "is_active": true,
+                         "is_restricted": false, "volume_percent": 50, "supports_volume": true]
+                    ]])
+                }
+                if request.url.path.hasSuffix("/me/player/volume") {
+                    volumeWrites += 1
+                    return emptyResponse(status: 204)
+                }
+                return emptyResponse()
+            }
+            let (service, _, _, store, _, _, clock) = fixture
+            seedValidTokens(store)
+            let ctx = { makeContext(clock: clock.clock, deadlineMillis: 7000) }
+            let state = await service.handle(request("volstate", args: [:], cid: nil), context: ctx())
+            XCTAssertEqual(state.errorCode, ServiceErrorCode.nodevice)
+            let write = await service.handle(request("vol", args: ["v": 50], cid: "volbadid1"), context: ctx())
+            XCTAssertEqual(write.errorCode, ServiceErrorCode.nodevice)
+            XCTAssertEqual(volumeWrites, 0, "invalid resolved device id must be rejected before PUT")
+        }
+    }
+
+    func testVolumePreservesLongValidDeviceIDAcrossStateWriteAndReadback() async {
+        let longID = "dev:" + String(repeating: "A-b_", count: 35)
+        XCTAssertTrue(SpotifyConfig.isValidDeviceID(longID))
+        XCTAssertGreaterThan(longID.utf8.count, 64)
+        var deviceVolume = 30
+        var writtenIDs: [String] = []
+        let fixture = makeServiceFixture { request in
+            if request.url.path.hasSuffix("/me/player/devices") {
+                return makeJSONResponse(["devices": [
+                    ["id": longID, "name": "Long Speaker", "type": "Speaker", "is_active": true,
+                     "is_restricted": false, "volume_percent": deviceVolume, "supports_volume": true]
+                ]])
+            }
+            if request.url.path.hasSuffix("/me/player/volume") {
+                let query = queryValues(request.url)
+                writtenIDs.append(query["device_id"] ?? "")
+                deviceVolume = Int(query["volume_percent"] ?? "") ?? deviceVolume
+                return emptyResponse(status: 204)
+            }
+            return emptyResponse()
+        }
+        let (service, _, _, store, _, _, clock) = fixture
+        seedValidTokens(store)
+        let ctx = { makeContext(clock: clock.clock, deadlineMillis: 7000) }
+
+        let state = await service.handle(request("volstate", args: ["d": longID], cid: nil), context: ctx())
+        XCTAssertEqual(state.data?["di"] as? String, longID)
+        let write = await service.handle(request("vol", args: ["v": 36, "d": longID], cid: "vollong1"), context: ctx())
+        XCTAssertTrue(write.isSuccess)
+        XCTAssertEqual(writtenIDs, [longID])
+        XCTAssertEqual(write.data?["di"] as? String, longID, "readback must keep the exact id")
+        XCTAssertEqual(write.data?["vo"] as? Int, 36)
+    }
+
+    func testAcceptedPutWithUnavailableReadbackReturnsUnverifiedWithoutRepeatPut() async {
+        var devicesCalls = 0
+        var volumeWrites = 0
+        let fixture = makeServiceFixture { request in
+            if request.url.path.hasSuffix("/me/player/devices") {
+                devicesCalls += 1
+                if devicesCalls == 1 {
+                    return makeJSONResponse(["devices": [
+                        ["id": "dev1", "name": "iPhone", "type": "Smartphone", "is_active": true,
+                         "is_restricted": false, "volume_percent": 40, "supports_volume": true]
+                    ]])
+                }
+                // Accepted PUT, but the readback list has no volume for this device yet.
+                return makeJSONResponse(["devices": [
+                    ["id": "dev1", "name": "iPhone", "type": "Smartphone", "is_active": true,
+                     "is_restricted": false, "volume_percent": -1, "supports_volume": true]
+                ]])
+            }
+            if request.url.path.hasSuffix("/me/player/volume") {
+                volumeWrites += 1
+                return emptyResponse(status: 204)
+            }
+            return emptyResponse()
+        }
+        let (service, _, _, store, _, _, clock) = fixture
+        seedValidTokens(store)
+        let ctx = { makeContext(clock: clock.clock, deadlineMillis: 7000) }
+
+        let write = await service.handle(request("vol", args: ["v": 46, "d": "dev1"], cid: "volunver1"), context: ctx())
+        XCTAssertTrue(write.isSuccess, "accepted PUT must not become a failed command")
+        XCTAssertEqual(write.data?["uv"] as? Int, 1)
+        XCTAssertEqual(write.data?["vo"] as? Int, -1)
+        XCTAssertEqual(write.data?["rq"] as? Int, 46)
+        XCTAssertEqual(write.data?["di"] as? String, "dev1")
+        XCTAssertEqual(volumeWrites, 1)
+
+        // Refreshing the same device is read-only and must not repeat the PUT.
+        let refresh = await service.handle(request("volstate", args: ["d": "dev1"], cid: nil), context: ctx())
+        XCTAssertEqual(refresh.data?["di"] as? String, "dev1")
+        XCTAssertEqual(refresh.data?["vo"] as? Int, -1)
+        XCTAssertEqual(refresh.data?["xp"] as? Int, 1)
+        XCTAssertEqual(volumeWrites, 1)
+
+        // A readback fetch error after an accepted PUT is also unverified, not a failed write.
+        var calls = 0
+        let failing = makeServiceFixture { request in
+            if request.url.path.hasSuffix("/me/player/devices") {
+                calls += 1
+                if calls == 1 {
+                    return makeJSONResponse(["devices": [
+                        ["id": "dev1", "name": "iPhone", "type": "Smartphone", "is_active": true,
+                         "is_restricted": false, "volume_percent": 40, "supports_volume": true]
+                    ]])
+                }
+                return errorResponse(status: 500)
+            }
+            if request.url.path.hasSuffix("/me/player/volume") { return emptyResponse(status: 204) }
+            return emptyResponse()
+        }
+        seedValidTokens(failing.3)
+        let fctx = { makeContext(clock: failing.6.clock, deadlineMillis: 7000) }
+        let unverified = await failing.0.handle(request("vol", args: ["v": 46, "d": "dev1"], cid: "volunver2"), context: fctx())
+        XCTAssertTrue(unverified.isSuccess)
+        XCTAssertEqual(unverified.data?["uv"] as? Int, 1)
+        XCTAssertEqual(unverified.data?["di"] as? String, "dev1")
+    }
+
     func testVolumeLatchSurvivesReopenAndClearsOnSignOut() async {
         var allowWrite = false
         var volumeWrites = 0

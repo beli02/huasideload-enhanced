@@ -1233,10 +1233,11 @@ test('Volume page behavior: selected B stays B, Refresh cancels debounce, readba
             volstate: { di: 'devB', dn: 'Speaker B', vo: 20, xp: 1, la: 0 },
             commandResponse: { ok: 1, d: { di: 'devB', dn: 'Speaker B', vo: 60, xp: 1, la: 0 } },
             commandDelay: 5,
+            volstateDelay: 5,
             request(svc, op, args, cb) {
                 calls.push({ kind: 'req', svc, op, args });
                 if (op === 'volstate') {
-                    setTimeout(() => cb({ ok: 1, d: Object.assign({}, harness.volstate) }), 5);
+                    setTimeout(() => cb({ ok: 1, d: Object.assign({}, harness.volstate) }), harness.volstateDelay);
                 } else {
                     setTimeout(() => cb({ ok: 0, e: 'disabled' }), 5);
                 }
@@ -1285,6 +1286,28 @@ test('Volume page behavior: selected B stays B, Refresh cancels debounce, readba
             await wait(380);
             assert.equal(vm.volumeText, '60%', 'active device A must not substitute for selected B');
             assert.equal(vm.err, 'Volume device changed');
+
+            // Accepted PUT with unavailable readback (vo=-1, uv=1): show unverified and
+            // refresh the same device without a second PUT.
+            const putsBefore = calls.filter(c => c.kind === 'cmd' && c.op === 'vol').length;
+            const volstatesBefore = calls.filter(c => c.op === 'volstate').length;
+            harness.commandResponse = { ok: 1, d: { di: 'devB', dn: 'Speaker B', vo: -1, xp: 1, la: 0, uv: 1, rq: 45 } };
+            harness.volstate = { di: 'devB', dn: 'Speaker B', vo: 45, xp: 1, la: 0 };
+            harness.volstateDelay = 120;
+            vm.onVolumeChange({ value: 45 });
+            await wait(350);
+            assert.equal(vm.volumeText, '--', 'unverified level must not show a substituted value');
+            assert.ok(vm.hint.indexOf('Level unverified') >= 0, 'unverified hint must be visible');
+            assert.equal(calls.filter(c => c.kind === 'cmd' && c.op === 'vol').length, putsBefore + 1,
+                'exactly one PUT for the accepted write');
+            await wait(160);
+            assert.ok(calls.filter(c => c.op === 'volstate').length > volstatesBefore,
+                'unverified readback must refresh the same device with volstate');
+            assert.equal(calls.filter(c => c.kind === 'cmd' && c.op === 'vol').length, putsBefore + 1,
+                'unverified readback must not repeat the PUT');
+            const refreshState = calls.filter(c => c.op === 'volstate').slice(-1)[0];
+            assert.deepEqual(refreshState.args, { d: 'devB' }, 'refresh must target the same resolved device');
+            assert.equal(vm.volumeText, '45%', 'refresh readback should replace unverified level');
         } finally {
             vm.onDestroy();
             delete globalThis.__volumeHarness;
@@ -1353,8 +1376,12 @@ test('Seek slider is wide and debounced; volume view owns crown focus', async ()
     assert.ok(volumeJs.includes("rotation({ focus: true })") && volumeJs.includes("rotation({ focus: false })"),
         'volume view must request and release crown focus');
     assert.ok(volumeJs.includes("companion.command('sp', 'vol'"), 'volume view must use the existing vol command');
-    assert.ok(volumeJs.includes("'volstate'") && volumeJs.includes('args = selection.deviceId ? { d: selection.deviceId } : {}'),
+    assert.ok(volumeJs.includes("'volstate'") && volumeJs.includes('var targetId = this.spotifyDeviceId || selection.deviceId;') && volumeJs.includes('var args = targetId ? { d: targetId } : {};'),
         'volume capability must be read for the selected Connect device');
+    assert.ok(volumeJs.includes('handleUnverified') && volumeJs.includes('uv') && volumeJs.includes("Level unverified"),
+        'accepted PUT with unavailable readback must show unverified and refresh the same device');
+    assert.ok(/handleUnverified\([^)]*\)[^}]*readVolumeState\(\)/s.test(volumeJs),
+        'unverified readback must refresh via volstate, never repeat the PUT');
     assert.ok(volumeJs.includes('latchRejectedDevice') && !volumeJs.includes('setNoVol') && !volumeJs.includes('noVol'),
         'watch must not keep a persistent volume short circuit; phone owns the latch');
     assert.ok(volumeJs.includes('var targetId = this.spotifyDeviceId;') && volumeJs.includes('args = { v: next, d: targetId }'),

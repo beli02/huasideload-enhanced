@@ -58,6 +58,7 @@ export default {
         this.focusTimer = null;
         this.crownFocused = false;
         this.volumeBlocked = false;
+        this.unverified = false;
         this.spotifyDeviceId = '';
         this.epoch = 0;
         var that = this;
@@ -75,6 +76,8 @@ export default {
         this.epoch += 1;
         this.busy = false;
         this.localBusy = false;
+        this.volumeBlocked = false;
+        this.unverified = false;
         this.err = '';
         this.showState = true;
         this.showControls = false;
@@ -188,7 +191,8 @@ export default {
         // The phone keeps the per-device latch. Always ask it on reopen/refresh so an
         // auth reset can clear the latch; there is no persistent watch-side short circuit.
         var token = this.epoch;
-        var args = selection.deviceId ? { d: selection.deviceId } : {};
+        var targetId = this.spotifyDeviceId || selection.deviceId;
+        var args = targetId ? { d: targetId } : {};
         var that = this;
         try {
             companion.request('sp', 'volstate', args, function (result) {
@@ -201,7 +205,9 @@ export default {
                     // Ignore superseded reads.
                 } else {
                     var code = (result && result.e) || 'api';
-                    if (code === 'nodevice') {
+                    if (that.unverified) {
+                        that.showUnverified('Level unverified · tap Refresh');
+                    } else if (code === 'nodevice') {
                         that.showSpotifyBlocked('No active playback', 'Start Spotify on a device');
                     } else {
                         var view = viewLib.errorView(code);
@@ -228,11 +234,19 @@ export default {
             this.showSpotifyBlocked('Volume not available', 'Spotify cannot control this device');
             return;
         }
+        var level = Number(data.vo);
+        if (isNaN(level) || level < 0) {
+            // The phone accepted the write but has no verified readback yet. Keep the
+            // previous slider position, show the level as unverified, and do not PUT again.
+            this.showUnverified('Level unverified · tap Refresh');
+            return;
+        }
         this.volumeBlocked = false;
+        this.unverified = false;
         this.showState = false;
         this.showControls = true;
         this.err = '';
-        this.volume = Math.max(0, Math.min(100, Number(data.vo) || 0));
+        this.volume = Math.max(0, Math.min(100, level));
         this.volumeText = String(this.volume) + '%';
         this.lastConfirmed = this.volume;
         this.sliderDisabled = false;
@@ -240,6 +254,31 @@ export default {
         var that = this;
         this.clearTimers();
         this.focusTimer = setTimeout(function () { that.focusCrown(); }, 150);
+    },
+
+    showUnverified(hint) {
+        this.unverified = true;
+        this.volumeBlocked = false;
+        this.showState = false;
+        this.showControls = true;
+        this.sliderDisabled = false;
+        this.volumeText = '--';
+        this.lastConfirmed = -1;
+        this.hint = hint;
+        this.err = '';
+        var that = this;
+        this.clearTimers();
+        this.focusTimer = setTimeout(function () { that.focusCrown(); }, 150);
+    },
+
+    handleUnverified(data, targetId) {
+        this.spotifyDeviceId = String(data.di || targetId || '');
+        this.deviceLine = selection.deviceName
+            ? ('Selected: ' + viewLib.truncateText(selection.deviceName, 24))
+            : viewLib.truncateText(data.dn || 'Spotify', 30);
+        this.showUnverified('Level unverified · refreshing');
+        // Refresh the same resolved device with volstate only; never repeat the PUT.
+        this.readVolumeState();
     },
 
     showSpotifyBlocked(title, hint) {
@@ -307,6 +346,10 @@ export default {
                         that.hint = 'Tap Refresh';
                         return;
                     }
+                    if (Number(result.d.uv || 0) === 1) {
+                        that.handleUnverified(result.d, targetId);
+                        return;
+                    }
                     that.applyVolumeState(result.d);
                     return;
                 }
@@ -342,8 +385,12 @@ export default {
     },
 
     restoreVolume() {
-        this.volume = this.lastConfirmed >= 0 ? this.lastConfirmed : 0;
-        this.volumeText = String(this.volume) + '%';
+        if (this.lastConfirmed >= 0) {
+            this.volume = this.lastConfirmed;
+            this.volumeText = String(this.volume) + '%';
+        } else {
+            this.volumeText = '--';
+        }
     },
 
     // Local iPhone media volume is a separate opt-in probe. It never runs because of a

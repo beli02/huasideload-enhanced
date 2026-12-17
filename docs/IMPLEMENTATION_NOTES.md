@@ -701,6 +701,18 @@ limitation, not repeated failing requests.
   (selected B while A active, Refresh during debounce/readback rejection,
   reopen latch, sign-out reset, exact 403 mapping).
 
+## Checkpoint 12b — WP-1.0.11 volume edge cases (2026-12-18)
+
+- Resolved device IDs are validated with `SpotifyConfig.isValidDeviceID` before
+  any capability read or PUT; missing/invalid active or listed IDs fail with
+  `nodevice`. `volstate` returns the exact valid ID (not truncated) and the
+  same ID is used for write and readback.
+- After an accepted PUT, unavailable readback (`volume_percent < 0`, missing
+  device, or readback fetch error) returns success with `uv:1`, `vo:-1`,
+  `di` and `rq`. The watch shows `Level unverified`, refreshes the same device
+  with `volstate` only, and never repeats the PUT.
+- Regression tests: **195 Swift / 24 watch**, all passing.
+
 ## Checkpoint 1 — discovery and baseline
 
 ### Repository
