@@ -1180,10 +1180,12 @@ test('Selection persists across page modules; picker pending play carries target
         assert.equal(viewLib.idleDeviceState(true, true).hint, 'Next: tap Resume');
         selA.setPosition('liked', 8);
         selA.setPosition('devices', 4);
+        selA.setNoVol('dev-iphone');
         assert.equal(await new Promise(resolve => selA.save({}, resolve)), true);
         await new Promise(resolve => selB.load(resolve));
         assert.equal(selB.getPosition('liked', 0), 8);
         assert.equal(selB.getPosition('devices', 0), 4);
+        assert.equal(selB.noVol, 'dev-iphone');
         failWrite = true;
         await new Promise((resolve, reject) => {
             selA.navigate({ replace() {
@@ -1263,7 +1265,19 @@ test('Seek slider is wide and debounced; volume view owns crown focus', async ()
     assert.ok(volumeJs.includes("rotation({ focus: true })") && volumeJs.includes("rotation({ focus: false })"),
         'volume view must request and release crown focus');
     assert.ok(volumeJs.includes("companion.command('sp', 'vol'"), 'volume view must use the existing vol command');
-    assert.ok(volumeJs.includes('if (!view.supportsVolume)'), 'volume must honor supports_volume');
+    assert.ok(volumeJs.includes("'volstate'") && volumeJs.includes('selection.deviceId'),
+        'volume capability must be read for the selected Connect device');
+    assert.ok(volumeJs.includes('latchRejectedDevice') && volumeJs.includes("selection.setNoVol"),
+        'a volume rejection must latch per device');
+    assert.ok(volumeJs.includes("companion.command('mv', 'step'"), 'local action must use the separate mv service');
+    assert.ok(volumeJs.includes('readLocalState') && volumeJs.includes('localStep'),
+        'local iPhone volume step must be explicit and separate from Spotify');
+    assert.ok(volumeJs.includes('this.epoch += 1') && volumeJs.includes('that.epoch !== token'),
+        'stale volume replies after exit must be ignored');
+    assert.ok(volumeJs.includes('clearTimers') && volumeJs.includes('releaseCrown'),
+        'a latched rejection must stop queued writes and release crown focus');
+    assert.ok(volumeHml.includes('localDown') && volumeHml.includes('localUp'),
+        'local debug step buttons must be distinct');
     assert.ok(volumeJs.includes('setTimeout(function ()') && volumeJs.includes('320'),
         'rapid crown changes must be coalesced');
 });
@@ -1293,6 +1307,8 @@ test('Snapshot exposes volume and seek restrictions; seek preview clamps to dura
         const noVolume = viewLib.snapshotView(Object.assign({}, base, { xp: 0, vo: -1 }), 1000);
         assert.equal(noVolume.supportsVolume, false);
         assert.equal(noVolume.volume, -1);
+        assert.equal(viewLib.shortError('novol'), 'Volume not supported');
+        assert.equal(viewLib.shortError('volfail'), 'No volume change');
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }

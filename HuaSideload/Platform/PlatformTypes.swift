@@ -10,7 +10,7 @@ enum ServiceAccess: String, Equatable {
 }
 
 enum ServiceErrorCode: String, Equatable {
-    case bad, ver, nosvc, noop, auth, reauth, premium, nodevice, novol
+    case bad, ver, nosvc, noop, auth, reauth, premium, nodevice, novol, volfail
     case rate, quota, net, api
     case tooBig = "too_big"
     case busy, disabled, unverified, denied, stale, timeout, canceled
@@ -90,6 +90,7 @@ protocol CompanionService: AnyObject {
     var access: ServiceAccess { get }
     var statusText: String { get }
     var mutatingOps: Set<String> { get }
+    var defaultEnabled: Bool { get }
     func attach(host: CompanionServiceHost, registry: ServiceRegistry)
     func connectionLost()
     func handle(_ request: ServiceRequest, context: ServiceContext) async -> ServicePayload
@@ -98,6 +99,7 @@ protocol CompanionService: AnyObject {
 @MainActor
 extension CompanionService {
     var mutatingOps: Set<String> { [] }
+    var defaultEnabled: Bool { true }
     var statusText: String { "" }
     func attach(host: CompanionServiceHost, registry: ServiceRegistry) {}
     func connectionLost() {}

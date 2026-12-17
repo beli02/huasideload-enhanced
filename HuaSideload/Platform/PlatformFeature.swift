@@ -42,7 +42,8 @@ final class PlatformFeature: WatchFeature {
                                              store: tokenStore,
                                              webAuth: SpotifyWebSessionAuthenticator())
         let spotify = SpotifyService(config: spotifyConfig, auth: authManager)
-        let registry = ServiceRegistry(services: [EchoService(), spotify])
+        let mediaVolume = MediaVolumeService(system: SystemMediaVolume())
+        let registry = ServiceRegistry(services: [EchoService(), spotify, mediaVolume])
         let router = ServiceRouter(
             registry: registry,
             permissions: PermissionStore(),

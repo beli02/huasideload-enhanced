@@ -40,6 +40,9 @@ actually happened.
 - **Checkpoint 11: WatchPlayer UI pass — complete in code and automated
   tests; signed 1.0.10 watch binary and updated IPA built; Fit 4
   touch/crown/seek verification pending** (see below).
+- **Checkpoint 12 (WP-1.0.11): Spotify volume latch and opt-in native iPhone
+  media-volume probe — complete in code and automated tests; hardware gate
+  pending** (see below).
 
 ## Checkpoint 8 (C7) — Spotify authentication, adaptive service and watch player
 
@@ -646,6 +649,40 @@ IPA `build/HuaSideload-1.5.3-spotify-1.0.10-unsigned.ipa` SHA-256
 track at an arbitrary point; verify exactly one seek after release and the
 preview timestamp; try crown volume now that a known `volume_percent` is
 allowed, and report the Spotify rejection if `vol` is still unsupported.
+
+## Checkpoint 12 — WP-1.0.11 volume handling and native probe
+
+Date: 2026-12-17. Base/HEAD `4196a5c`.
+
+**Spotify volume:** HTTP 403 reason `VOLUME_CONTROL_DISALLOW` now maps to
+`novol`. The watch asks `sp/volstate {d}` so capability and displayed volume
+come from the same Connect device that receives `vol {v,d}`. A rejection is
+latched in the phone service for that device and in the watch selection file,
+so refresh/reopen does not retry it. Supported other devices remain eligible;
+queued crown writes are cleared and focus released on rejection. Stale replies
+after leaving the page are ignored with a page epoch.
+
+**Native iPhone volume (default off):** `MediaVolumeService` (`mv`) is a normal
+`.perApp` companion service, registered disabled by default, with `step` as its
+only mutation. It uses a hidden `MPVolumeView` and `AVAudioSession.outputVolume`
+readback only, ported from `cordova-plugin-boogie-volumebuttons` revision
+`8b8c14f971ba6bdf137e25f139e8abbc38a4cb0c` (MIT, attribution in
+`docs/THIRD_PARTY_NOTICES.md`). No Cordova, ambient loop, CallKit, category or
+session activation is used, so the active route is not changed. One `mv/step`
+logging `route`, before, requested and readback; no observed change returns
+`volfail`. The watch exposes it as a separate explicit `iPhone −/+` block in
+the volume page, never as a Spotify fallback.
+
+**Validation:** Swift **190 tests, 0 failed** (volume 403 mapping/latch,
+default-off/denied/disabled, duplicate cid, unchanged readback, route change);
+watch **23 passed, 0 failed** (latch persistence, separate local action, stale
+reply guard). The signed watch and IPA artifacts are recorded in the handoff.
+
+**Hardware gate (pending):** play Spotify through the iPhone speaker; verify
+one local step unlocked and one after HuaSideload is suspended/locked; confirm
+audible change, readback and unchanged route. Do not expose crown opt-in iPhone
+volume until that passes. Spotify iPhone volume should show one clean latched
+limitation, not repeated failing requests.
 
 ## Checkpoint 1 — discovery and baseline
 

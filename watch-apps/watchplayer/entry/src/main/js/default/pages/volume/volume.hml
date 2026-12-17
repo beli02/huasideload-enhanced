@@ -19,6 +19,20 @@
   <text class="hint" show="{{showControls}}">{{hint}}</text>
   <text class="err">{{err}}</text>
 
+  <div class="localblock" show="{{localShown}}">
+    <text class="localtitle">iPhone volume step</text>
+    <div class="localrow">
+      <div class="localbtn" onclick="localDown">
+        <text class="locallabel" style="color: {{localColor}};">iPhone −</text>
+      </div>
+      <div class="gap8"></div>
+      <div class="localbtn" onclick="localUp">
+        <text class="locallabel" style="color: {{localColor}};">iPhone +</text>
+      </div>
+    </div>
+    <text class="localfoot">{{localText}}</text>
+  </div>
+
   <div class="statepanel" show="{{showState}}">
     <text class="statetitle">{{stateTitle}}</text>
     <text class="statehint">{{stateHint}}</text>

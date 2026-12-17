@@ -22,7 +22,8 @@ var selection = {
     returnUri: '',
     pendingOp: '',
     pendingArgs: null,
-    positions: {}
+    positions: {},
+    noVol: ''
 };
 
 function hasOwn(obj, key) {
@@ -51,6 +52,7 @@ function applyRaw(raw) {
     selection.pendingOp = '';
     selection.pendingArgs = null;
     selection.positions = {};
+    selection.noVol = '';
     if (!obj || typeof obj !== 'object') {
         return;
     }
@@ -66,6 +68,7 @@ function applyRaw(raw) {
     if (obj.pendingArgs && typeof obj.pendingArgs === 'object') {
         selection.pendingArgs = obj.pendingArgs;
     }
+    if (hasOwn(obj, 'noVol')) { selection.noVol = String(obj.noVol || ''); }
     if (obj.positions && typeof obj.positions === 'object') {
         for (var key in obj.positions) {
             if (hasOwn(obj.positions, key)) {
@@ -87,7 +90,8 @@ function serialize() {
         returnUri: selection.returnUri,
         pendingOp: selection.pendingOp,
         pendingArgs: selection.pendingArgs,
-        positions: selection.positions
+        positions: selection.positions,
+        noVol: selection.noVol
     });
 }
 
@@ -138,6 +142,8 @@ selection.save = function (patch, callback) {
             selection.pendingArgs = patch.pendingArgs && typeof patch.pendingArgs === 'object' ? patch.pendingArgs : null;
         } else if (key === 'off') {
             selection.off = Math.max(0, Number(patch.off) || 0);
+        } else if (key === 'noVol') {
+            selection.noVol = String(patch.noVol || '');
         } else if (key === 'positions' && patch.positions && typeof patch.positions === 'object') {
             for (var posKey in patch.positions) {
                 if (hasOwn(patch.positions, posKey)) {
@@ -186,6 +192,10 @@ selection.getPosition = function (key, fallback) {
 
 selection.setPosition = function (key, value) {
     selection.positions[key] = Math.max(0, Number(value) || 0);
+};
+
+selection.setNoVol = function (deviceID) {
+    selection.noVol = String(deviceID || '');
 };
 
 selection.navigate = function (router, uri, patch, onError) {

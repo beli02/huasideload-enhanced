@@ -546,6 +546,8 @@ struct SpotifyDeviceSummary: Equatable {
     let type: String
     let isActive: Bool
     var isRestricted: Bool = false
+    var volume: Int = -1
+    var supportsVolume: Bool = false
 }
 
 enum SpotifyPageEncoder {

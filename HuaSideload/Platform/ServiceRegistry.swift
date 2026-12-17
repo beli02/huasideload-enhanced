@@ -17,7 +17,7 @@ final class ServiceRegistry: ObservableObject {
         self.keyPrefix = keyPrefix
         var initial: [String: Bool] = [:]
         for service in services {
-            initial[service.id] = (defaults.object(forKey: keyPrefix + service.id) as? Bool) ?? true
+            initial[service.id] = (defaults.object(forKey: keyPrefix + service.id) as? Bool) ?? service.defaultEnabled
         }
         self.enabled = initial
     }

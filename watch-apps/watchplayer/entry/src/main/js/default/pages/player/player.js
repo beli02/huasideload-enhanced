@@ -734,11 +734,8 @@ export default {
         if (!this.companionReady) {
             return;
         }
-        if (!this.view || this.view.mode !== 'ready' || !this.view.supportsVolume) {
-            this.err = 'Volume is not supported on this device';
-            this.hintText = 'Volume is not supported';
-            return;
-        }
+        // Always open: the volume page explains a latched/unsupported Spotify device and
+        // exposes the separate opt-in iPhone media-volume probe when it is enabled.
         this.clearSeekTimer();
         this.stopProgressTimer();
         try {

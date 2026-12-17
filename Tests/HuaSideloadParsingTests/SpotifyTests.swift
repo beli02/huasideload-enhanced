@@ -1302,6 +1302,82 @@ final class SpotifyServiceTests: XCTestCase {
         _ = requestsLog; _ = budget; _ = disallowPause
     }
 
+    func testVolumeDisallowMapsToNovolAndLatchesPerDevice() async {
+        var volumeWrites = 0
+        let fixture = makeServiceFixture { request in
+            if request.url.path.hasSuffix("/me/player/devices") {
+                return makeJSONResponse(["devices": [
+                    ["id": "dev123", "name": "iPhone", "type": "Smartphone", "is_active": true,
+                     "is_restricted": false, "volume_percent": 40, "supports_volume": true],
+                    ["id": "dev456", "name": "Speaker", "type": "Speaker", "is_active": false,
+                     "is_restricted": false, "volume_percent": 70, "supports_volume": true]
+                ]])
+            }
+            if request.url.path.hasSuffix("/me/player/volume") {
+                volumeWrites += 1
+                return errorResponse(status: 403, reason: "VOLUME_CONTROL_DISALLOW",
+                                     message: "Cannot control volume")
+            }
+            if request.url.path.hasSuffix("/me/player") {
+                return makeJSONResponse(playbackJSON())
+            }
+            if request.url.path.hasSuffix("/me/library/contains") {
+                return makeJSONResponse([false])
+            }
+            return emptyResponse()
+        }
+        let (service, _, transport, store, _, _, clock) = fixture
+        seedValidTokens(store)
+        let ctx = { makeContext(clock: clock.clock, deadlineMillis: 7000) }
+
+        // Capability and displayed volume come from the same device as the write target.
+        let state = await service.handle(request("volstate", args: ["d": "dev123"], cid: nil), context: ctx())
+        XCTAssertTrue(state.isSuccess)
+        XCTAssertEqual(state.data?["xp"] as? Int, 1)
+        XCTAssertEqual(state.data?["vo"] as? Int, 40)
+        XCTAssertEqual(state.data?["la"] as? Int, 0)
+        XCTAssertEqual(state.data?["di"] as? String, "dev123")
+
+        // The endpoint's 403 maps to novol (not a generic api error).
+        let first = await service.handle(request("vol", args: ["v": 50, "d": "dev123"], cid: "volcmd01"), context: ctx())
+        XCTAssertEqual(first.errorCode, ServiceErrorCode.novol)
+        XCTAssertEqual(volumeWrites, 1)
+
+        // Latched: no further network write for this device.
+        let second = await service.handle(request("vol", args: ["v": 55, "d": "dev123"], cid: "volcmd02"), context: ctx())
+        XCTAssertEqual(second.errorCode, ServiceErrorCode.novol)
+        XCTAssertEqual(volumeWrites, 1, "a rejected device must not be retried")
+
+        let latched = await service.handle(request("volstate", args: ["d": "dev123"], cid: nil), context: ctx())
+        XCTAssertEqual(latched.data?["xp"] as? Int, 0)
+        XCTAssertEqual(latched.data?["la"] as? Int, 1)
+
+        // Another Connect device is unaffected by the iPhone's rejection.
+        let other = await service.handle(request("volstate", args: ["d": "dev456"], cid: nil), context: ctx())
+        XCTAssertEqual(other.data?["xp"] as? Int, 1)
+        XCTAssertEqual(other.data?["vo"] as? Int, 70)
+        XCTAssertEqual(transport.requests(matchingPath: "/me/player/volume").count, 1)
+    }
+
+    func testVolumeStateWithoutActiveDeviceFailsCleanly() async {
+        let fixture = makeServiceFixture { request in
+            if request.url.path.hasSuffix("/me/player/devices") {
+                return makeJSONResponse(["devices": [
+                    ["id": "dev123", "name": "iPhone", "type": "Smartphone", "is_active": false,
+                     "is_restricted": false, "volume_percent": 40, "supports_volume": true]
+                ]])
+            }
+            return emptyResponse()
+        }
+        let (service, _, _, store, _, _, clock) = fixture
+        seedValidTokens(store)
+        let ctx = { makeContext(clock: clock.clock, deadlineMillis: 7000) }
+        let none = await service.handle(request("volstate", args: [:], cid: nil), context: ctx())
+        XCTAssertEqual(none.errorCode, ServiceErrorCode.nodevice)
+        let missing = await service.handle(request("volstate", args: ["d": "dev999"], cid: nil), context: ctx())
+        XCTAssertEqual(missing.errorCode, ServiceErrorCode.nodevice)
+    }
+
     func testSelectedDeviceIDResumeAlbumContextAndRestrictedDeviceFlag() async {
         let fixture = makeServiceFixture(initialTokens: makeTokens()) { request in
             if request.url.path.hasSuffix("/me/player/devices") {

@@ -389,6 +389,9 @@ final class SpotifyAPIClient {
             return .unauthorized
         case 403:
             let upper = (reason ?? "").uppercased()
+            if upper == "VOLUME_CONTROL_DISALLOW" || upper.contains("VOLUME_CONTROL_DISALLOW") {
+                return .noVolume
+            }
             if upper.contains("PREMIUM") || message.lowercased().contains("premium") {
                 return .premium
             }

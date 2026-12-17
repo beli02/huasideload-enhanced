@@ -360,3 +360,16 @@ Short, dated architectural/product decisions. The full reasoning lives in
   that volume is unavailable: the watch offers the volume view and the phone
   allows one `vol` call, with `novol` still reported as the authoritative
   limitation.
+
+## 2026-12-17 — WP-1.0.11 volume decisions
+
+- **D-036 — Latch Spotify `VOLUME_CONTROL_DISALLOW` per Connect device.**
+  The 403 maps to `novol`; phone and watch remember the rejected device so
+  refresh/reopen does not resend `vol`. Capability/display/write target come
+  from `volstate` for the same device. Other devices remain eligible.
+- **D-037 — iPhone media volume is a separate opt-in service.** `mv` is
+  default-off, uses only the hidden `MPVolumeView` set/readback technique from
+  the pinned MIT plugin revision, and never activates/changes the audio
+  session or route. It is reachable only by explicit watch debug buttons;
+  Spotify rejection never invokes it. If readback does not change, the step
+  fails.

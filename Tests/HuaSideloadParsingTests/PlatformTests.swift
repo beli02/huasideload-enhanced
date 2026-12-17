@@ -37,6 +37,7 @@ final class SpyService: CompanionService {
     let displayName: String
     let access: ServiceAccess
     let mutatingOps: Set<String>
+    var defaultEnabled = true
     var statusText = ""
     var calls: [(request: ServiceRequest, context: ServiceContext)] = []
     var handler: @MainActor (ServiceRequest, ServiceContext) async -> ServicePayload

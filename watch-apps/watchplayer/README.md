@@ -119,3 +119,12 @@ seek slider and crown-focus volume view. No watch or Bluetooth needed.
 - Volume is offered when either `supports_volume` is true or a real
   `volume_percent` is present. The phone attempts one `vol` and reports
   Spotify's `novol` rejection instead of deciding locally.
+
+
+## 1.0.11 volume handling (2026-12-17)
+
+- Spotify `VOLUME_CONTROL_DISALLOW` is shown as a latched limitation for that
+  Connect device; capability and write target come from `sp/volstate`.
+- A separate `iPhone −/+` block appears only when the default-off `mv`
+  companion service is enabled and granted. It sends one explicit `mv/step`;
+  it is never used as a fallback for a rejected Spotify volume command.

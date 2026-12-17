@@ -72,6 +72,10 @@ function errorState(code) {
         return { mode: 'premium', title: 'Premium needed', hint: 'Spotify Premium is required' };
     case 'nodevice':
         return { mode: 'nodevice', title: 'Open Spotify on a device', hint: 'Tap Devices or Refresh' };
+    case 'novol':
+        return { mode: 'error', title: 'Volume not available', hint: 'Spotify cannot control this device' };
+    case 'volfail':
+        return { mode: 'error', title: 'Volume unchanged', hint: 'No change was observed' };
     case 'quota':
         return { mode: 'error', title: 'Spotify limit', hint: 'Try again later' };
     case 'rate':
@@ -112,6 +116,10 @@ function shortError(code) {
         return 'Premium needed';
     case 'nodevice':
         return 'Open Spotify on a device';
+    case 'novol':
+        return 'Volume not supported';
+    case 'volfail':
+        return 'No volume change';
     case 'auth':
     case 'reauth':
         return 'Sign in on phone';
