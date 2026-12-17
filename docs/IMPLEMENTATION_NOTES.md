@@ -684,6 +684,23 @@ audible change, readback and unchanged route. Do not expose crown opt-in iPhone
 volume until that passes. Spotify iPhone volume should show one clean latched
 limitation, not repeated failing requests.
 
+## Checkpoint 12a — WP-1.0.11 follow-up (2026-12-18)
+
+- Spotify `vol` now resolves the exact Connect device from `/me/player/devices`
+  (explicit `d`, otherwise the active device), checks that device's capability,
+  writes with its id, and reads back only that device's `volume_percent`. It
+  never falls back to the active playback snapshot for a selected device.
+- Only `403 VOLUME_CONTROL_DISALLOW` on `me/player/volume` maps to `novol`.
+- Phone per-device latch persists across page sessions and clears on auth reset
+  (`onTokensCleared`); the persistent watch-side `noVol` short circuit is removed.
+- Volume page Refresh cancels the debounce timer, releases crown focus and
+  invalidates in-flight replies; stale replies are ignored by epoch.
+- `mv` remains default-off, separately granted, and tap-only; no crown opt-in
+  for iPhone volume was added.
+- Tests: Swift **192 passed, 0 failed**; watch **24 passed, 0 failed**
+  (selected B while A active, Refresh during debounce/readback rejection,
+  reopen latch, sign-out reset, exact 403 mapping).
+
 ## Checkpoint 1 — discovery and baseline
 
 ### Repository

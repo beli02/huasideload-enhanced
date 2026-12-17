@@ -388,10 +388,12 @@ final class SpotifyAPIClient {
         case 401:
             return .unauthorized
         case 403:
-            let upper = (reason ?? "").uppercased()
-            if upper == "VOLUME_CONTROL_DISALLOW" || upper.contains("VOLUME_CONTROL_DISALLOW") {
+            // Only the exact volume-endpoint 403 reason means the device disallows volume.
+            // Any other 403 (other endpoint, different reason) stays a generic API error.
+            if path == "me/player/volume" && (reason ?? "") == "VOLUME_CONTROL_DISALLOW" {
                 return .noVolume
             }
+            let upper = (reason ?? "").uppercased()
             if upper.contains("PREMIUM") || message.lowercased().contains("premium") {
                 return .premium
             }

@@ -128,3 +128,13 @@ seek slider and crown-focus volume view. No watch or Bluetooth needed.
 - A separate `iPhone −/+` block appears only when the default-off `mv`
   companion service is enabled and granted. It sends one explicit `mv/step`;
   it is never used as a fallback for a rejected Spotify volume command.
+
+
+## 1.0.12 volume follow-up (2026-12-18)
+
+- Volume reads `sp/volstate` for the selected device, writes with that resolved
+  id, and displays only readback for the same device; a mismatched readback is
+  rejected.
+- Refresh cancels pending debounced volume input and stale replies. The watch
+  keeps no persistent volume block; the phone latches per device and clears on
+  auth reset.

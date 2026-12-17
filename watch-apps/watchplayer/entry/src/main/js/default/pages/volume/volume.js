@@ -185,14 +185,8 @@ export default {
         if (!this.companionReady || !this.visible) {
             return;
         }
-        // A device latched on the watch is not retried after refresh/reopen. Another
-        // Connect device has a different key and remains eligible.
-        if (selection.deviceId && selection.noVol === selection.deviceId) {
-            this.spotifyDeviceId = selection.deviceId;
-            this.showSpotifyBlocked('Spotify cannot control this device\'s volume',
-                                    'This Connect device disallows volume');
-            return;
-        }
+        // The phone keeps the per-device latch. Always ask it on reopen/refresh so an
+        // auth reset can clear the latch; there is no persistent watch-side short circuit.
         var token = this.epoch;
         var args = selection.deviceId ? { d: selection.deviceId } : {};
         var that = this;
@@ -225,10 +219,7 @@ export default {
         this.deviceLine = selection.deviceName
             ? ('Selected: ' + viewLib.truncateText(selection.deviceName, 24))
             : viewLib.truncateText(data.dn || 'Spotify', 30);
-        var key = this.spotifyDeviceId || selection.deviceId || 'auto';
-        if (Number(data.la || 0) === 1 || selection.noVol === key) {
-            selection.setNoVol(key);
-            selection.save({});
+        if (Number(data.la || 0) === 1) {
             this.showSpotifyBlocked('Spotify cannot control this device\'s volume',
                                     'This Connect device disallows volume');
             return;
@@ -290,11 +281,13 @@ export default {
         if (next === this.lastConfirmed) {
             return;
         }
-        var targetId = this.spotifyDeviceId || selection.deviceId;
-        var args = { v: next };
-        if (targetId) {
-            args.d = targetId;
+        // Use the exact device resolved by volstate; never let a write fall back to
+        // another (active) device or use a playback snapshot from a different device.
+        var targetId = this.spotifyDeviceId;
+        if (!targetId) {
+            return;
         }
+        var args = { v: next, d: targetId };
         this.busy = true;
         this.err = '';
         var token = this.epoch;
@@ -306,12 +299,15 @@ export default {
                 }
                 that.busy = false;
                 if (result && result.ok === 1 && result.d) {
-                    // `vol` returns a playback snapshot; refresh only the displayed volume.
-                    that.volume = Math.max(0, Math.min(100, Number(result.d.vo) || 0));
-                    that.volumeText = String(that.volume) + '%';
-                    that.lastConfirmed = that.volume;
-                    that.err = '';
-                    that.hint = 'Turn the crown or drag the slider';
+                    // `vol` returns the readback for the same resolved device. If Spotify
+                    // reports another device, ignore it rather than substituting its value.
+                    if (result.d.di && String(result.d.di) !== String(targetId)) {
+                        that.restoreVolume();
+                        that.err = 'Volume device changed';
+                        that.hint = 'Tap Refresh';
+                        return;
+                    }
+                    that.applyVolumeState(result.d);
                     return;
                 }
                 if (result && result.e === 'canceled') {
@@ -339,9 +335,8 @@ export default {
     latchRejectedDevice(deviceId) {
         this.volumeBlocked = true;
         this.busy = false;
-        var key = deviceId || selection.deviceId || 'auto';
-        selection.setNoVol(key);
-        selection.save({});
+        this.spotifyDeviceId = String(deviceId || '');
+        // In-memory only: the phone owns the latch, so reopen/Refresh asks it again.
         this.showSpotifyBlocked('Spotify cannot control this device\'s volume',
                                 'The rejection is latched for this device');
     },
@@ -422,9 +417,13 @@ export default {
     },
 
     doRefresh() {
-        if (!this.busy) {
-            this.onShow();
-        }
+        // Cancel pending debounce/input and invalidate in-flight replies before refreshing.
+        this.clearTimers();
+        this.releaseCrown();
+        this.epoch += 1;
+        this.busy = false;
+        this.localBusy = false;
+        this.onShow();
     },
 
     goBack() {

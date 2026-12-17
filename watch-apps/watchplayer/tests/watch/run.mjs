@@ -1180,12 +1180,12 @@ test('Selection persists across page modules; picker pending play carries target
         assert.equal(viewLib.idleDeviceState(true, true).hint, 'Next: tap Resume');
         selA.setPosition('liked', 8);
         selA.setPosition('devices', 4);
-        selA.setNoVol('dev-iphone');
         assert.equal(await new Promise(resolve => selA.save({}, resolve)), true);
         await new Promise(resolve => selB.load(resolve));
         assert.equal(selB.getPosition('liked', 0), 8);
         assert.equal(selB.getPosition('devices', 0), 4);
-        assert.equal(selB.noVol, 'dev-iphone');
+        const selectionSrc = fs.readFileSync(path.join(commonDir, 'selection.js'), 'utf8');
+        assert.ok(!selectionSrc.includes('noVol'), 'no persistent watch-side volume short circuit');
         failWrite = true;
         await new Promise((resolve, reject) => {
             selA.navigate({ replace() {
@@ -1203,6 +1203,94 @@ test('Selection persists across page modules; picker pending play carries target
         fs.rmSync(dir2, { recursive: true, force: true });
         fs.rmSync(compDir, { recursive: true, force: true });
         fs.rmSync(viewDir, { recursive: true, force: true });
+    }
+});
+
+test('Volume page behavior: selected B stays B, Refresh cancels debounce, readback rejects A', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-volume-test-'));
+    try {
+        fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
+        fs.mkdirSync(path.join(dir, 'pages/volume'), { recursive: true });
+        const srcPath = path.join(root, 'entry/src/main/js/default/pages/volume/volume.js');
+        let src = fs.readFileSync(srcPath, 'utf8');
+        src = src.replace("import router from '@system.router';", "import router from './stub-router.js';");
+        src = src.replace("import companion from '../../common/companion.js';", "import companion from './stub-companion.js';");
+        src = src.replace("import viewLib from '../../common/spotifyView.js';", "import viewLib from './stub-view.js';");
+        src = src.replace("import selection from '../../common/selection.js';", "import selection from './stub-selection.js';");
+        fs.writeFileSync(path.join(dir, 'pages/volume/volume.js'), src);
+        fs.writeFileSync(path.join(dir, 'pages/volume/stub-router.js'), "export default { replace() {} };");
+        fs.writeFileSync(path.join(dir, 'pages/volume/stub-view.js'),
+            "export default { truncateText(t) { return String(t || ''); }, shortError(c) { return String(c || 'Error'); }, errorView(c) { return { stateTitle: String(c || 'Error'), stateHint: '' }; } };");
+        fs.writeFileSync(path.join(dir, 'pages/volume/stub-selection.js'),
+            "const sel = { deviceId: 'devB', deviceName: 'Speaker B', load(cb) { cb(sel); } }; export default sel;");
+        fs.writeFileSync(path.join(dir, 'pages/volume/stub-companion.js'),
+            "export default { openSession() {}, start() {}, onShow() {}, onHide() {}, end() {}, " +
+            "request(svc, op, args, cb) { globalThis.__volumeHarness.request(svc, op, args, cb); }, " +
+            "command(svc, op, args, cb) { globalThis.__volumeHarness.command(svc, op, args, cb); } };");
+
+        const calls = [];
+        const harness = {
+            volstate: { di: 'devB', dn: 'Speaker B', vo: 20, xp: 1, la: 0 },
+            commandResponse: { ok: 1, d: { di: 'devB', dn: 'Speaker B', vo: 60, xp: 1, la: 0 } },
+            commandDelay: 5,
+            request(svc, op, args, cb) {
+                calls.push({ kind: 'req', svc, op, args });
+                if (op === 'volstate') {
+                    setTimeout(() => cb({ ok: 1, d: Object.assign({}, harness.volstate) }), 5);
+                } else {
+                    setTimeout(() => cb({ ok: 0, e: 'disabled' }), 5);
+                }
+            },
+            command(svc, op, args, cb) {
+                calls.push({ kind: 'cmd', svc, op, args });
+                if (op === 'vol') {
+                    setTimeout(() => cb(harness.commandResponse), harness.commandDelay);
+                } else {
+                    setTimeout(() => cb({ ok: 0, e: 'disabled' }), 5);
+                }
+            }
+        };
+        globalThis.__volumeHarness = harness;
+        const mod = await import(pathToFileURL(path.join(dir, 'pages/volume/volume.js')).href + '?v=' + Date.now());
+        const vm = Object.assign({}, mod.default, mod.default.data);
+        vm.$refs = { volumeSlider: { rotation() {} } };
+        try {
+            vm.onInit();
+            vm.onShow();
+            await waitFor(() => vm.showControls === true, 500, 'initial volstate');
+            assert.equal(vm.spotifyDeviceId, 'devB');
+            assert.equal(vm.volumeText, '20%');
+            const first = calls.filter(c => c.op === 'volstate')[0];
+            assert.deepEqual(first.args, { d: 'devB' }, 'volstate must resolve the selected device B');
+
+            // Refresh during the 320ms debounce cancels the queued write.
+            vm.onVolumeChange({ value: 70 });
+            vm.doRefresh();
+            await wait(400);
+            assert.equal(calls.filter(c => c.kind === 'cmd' && c.op === 'vol').length, 0,
+                'Refresh must cancel pending debounced volume input');
+            assert.ok(calls.filter(c => c.op === 'volstate').length >= 2, 'Refresh must re-read the device state');
+
+            // A change after Refresh writes to resolved B and reads back B's value.
+            vm.onVolumeChange({ value: 60 });
+            await wait(380);
+            const volCalls = calls.filter(c => c.kind === 'cmd' && c.op === 'vol');
+            assert.equal(volCalls.length, 1);
+            assert.deepEqual(volCalls[0].args, { v: 60, d: 'devB' });
+            assert.equal(vm.volumeText, '60%');
+
+            // A readback naming another device (active A) must not replace B's value.
+            harness.commandResponse = { ok: 1, d: { di: 'devA', dn: 'Speaker A', vo: 5, xp: 1, la: 0 } };
+            vm.onVolumeChange({ value: 50 });
+            await wait(380);
+            assert.equal(vm.volumeText, '60%', 'active device A must not substitute for selected B');
+            assert.equal(vm.err, 'Volume device changed');
+        } finally {
+            vm.onDestroy();
+            delete globalThis.__volumeHarness;
+        }
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
     }
 });
 
@@ -1265,10 +1353,16 @@ test('Seek slider is wide and debounced; volume view owns crown focus', async ()
     assert.ok(volumeJs.includes("rotation({ focus: true })") && volumeJs.includes("rotation({ focus: false })"),
         'volume view must request and release crown focus');
     assert.ok(volumeJs.includes("companion.command('sp', 'vol'"), 'volume view must use the existing vol command');
-    assert.ok(volumeJs.includes("'volstate'") && volumeJs.includes('selection.deviceId'),
+    assert.ok(volumeJs.includes("'volstate'") && volumeJs.includes('args = selection.deviceId ? { d: selection.deviceId } : {}'),
         'volume capability must be read for the selected Connect device');
-    assert.ok(volumeJs.includes('latchRejectedDevice') && volumeJs.includes("selection.setNoVol"),
-        'a volume rejection must latch per device');
+    assert.ok(volumeJs.includes('latchRejectedDevice') && !volumeJs.includes('setNoVol') && !volumeJs.includes('noVol'),
+        'watch must not keep a persistent volume short circuit; phone owns the latch');
+    assert.ok(volumeJs.includes('var targetId = this.spotifyDeviceId;') && volumeJs.includes('args = { v: next, d: targetId }'),
+        'volume writes must use the resolved Connect device id');
+    assert.ok(volumeJs.includes('result.d.di') && volumeJs.includes('Volume device changed'),
+        'volume readback must reject another device id');
+    assert.ok(volumeJs.includes('doRefresh()') && /doRefresh\(\)\s*\{[^}]*clearTimers\(\)[^}]*epoch \+= 1/s.test(volumeJs),
+        'Refresh must cancel pending volume input and invalidate in-flight replies');
     assert.ok(volumeJs.includes("companion.command('mv', 'step'"), 'local action must use the separate mv service');
     assert.ok(volumeJs.includes('readLocalState') && volumeJs.includes('localStep'),
         'local iPhone volume step must be explicit and separate from Spotify');

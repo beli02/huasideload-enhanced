@@ -852,6 +852,36 @@ final class SpotifyAPIClientTests: XCTestCase {
             XCTAssertEqual(error, .api(status: 403, reason: "UNKNOWN"))
         } catch { XCTFail("unexpected") }
 
+        // Only the exact volume-endpoint 403 reason maps to novol.
+        do {
+            let (api, _) = fixture(status: 403, reason: "VOLUME_CONTROL_DISALLOW")
+            try await api.setVolume(token: "T", percent: 50, budget: budget())
+            XCTFail("expected novol")
+        } catch let error as SpotifyAPIError {
+            XCTAssertEqual(error, .noVolume)
+        } catch { XCTFail("unexpected") }
+        do {
+            let (api, _) = fixture(status: 403, reason: "VOLUME_CONTROL_DISALLOW")
+            try await api.setVolume(token: "T", percent: 50, budget: budget(), deviceID: "devB")
+            XCTFail("expected novol")
+        } catch let error as SpotifyAPIError {
+            XCTAssertEqual(error, .noVolume)
+        } catch { XCTFail("unexpected") }
+        do {
+            let (api, _) = fixture(status: 403, reason: "VOLUME_CONTROL_DISALLOW")
+            try await api.pause(token: "T", budget: budget())
+            XCTFail("expected api")
+        } catch let error as SpotifyAPIError {
+            XCTAssertEqual(error, .api(status: 403, reason: "VOLUME_CONTROL_DISALLOW"))
+        } catch { XCTFail("unexpected") }
+        do {
+            let (api, _) = fixture(status: 403, reason: "VOLUME_CONTROL_DISALLOWED")
+            try await api.setVolume(token: "T", percent: 50, budget: budget())
+            XCTFail("expected api")
+        } catch let error as SpotifyAPIError {
+            XCTAssertEqual(error, .api(status: 403, reason: "VOLUME_CONTROL_DISALLOWED"))
+        } catch { XCTFail("unexpected") }
+
         do {
             let (api, _) = fixture(status: 404, reason: "NO_ACTIVE_DEVICE", message: "No active device")
             try await api.play(token: "T", body: nil, budget: budget())
@@ -1170,6 +1200,12 @@ final class SpotifyServiceTests: XCTestCase {
             if request.url.path.hasSuffix("/me/library") {
                 return emptyResponse(status: 204)
             }
+            if request.url.path.hasSuffix("/me/player/devices") {
+                return makeJSONResponse(["devices": [
+                    ["id": "dev1", "name": "iPhone", "type": "Smartphone", "is_active": true,
+                     "is_restricted": false, "volume_percent": 55, "supports_volume": true]
+                ]])
+            }
             if request.url.containsPlayerCommand {
                 return emptyResponse(status: 204)
             }
@@ -1268,8 +1304,14 @@ final class SpotifyServiceTests: XCTestCase {
         XCTAssertEqual(expiredNext.errorCode, .timeout)
         XCTAssertEqual(transport.requests.count, countBefore)
 
-        // No supports_volume and no volume_percent -> novol without network.
+        // Resolved device has no supports_volume and no volume_percent -> novol without a write.
         let noVol = makeServiceFixture { request in
+            if request.url.path.hasSuffix("/me/player/devices") {
+                return makeJSONResponse(["devices": [
+                    ["id": "dev1", "name": "iPhone", "type": "Smartphone", "is_active": true,
+                     "is_restricted": false, "volume_percent": -1, "supports_volume": false]
+                ]])
+            }
             if request.url.path.hasSuffix("/me/player") {
                 return makeJSONResponse(playbackJSON(volume: -1, supportsVolume: false))
             }
@@ -1278,15 +1320,24 @@ final class SpotifyServiceTests: XCTestCase {
         seedValidTokens(noVol.3)
         let ctxVol = { makeContext(clock: noVol.6.clock, deadlineMillis: 7000) }
         _ = await noVol.0.handle(request("enter"), context: ctxVol())
-        let beforeVol = noVol.2.requests.count
         let volResult = await noVol.0.handle(request("vol", args: ["v": 50], cid: "cmd00023"), context: ctxVol())
         XCTAssertEqual(volResult.errorCode, ServiceErrorCode.novol)
-        XCTAssertEqual(noVol.2.requests.count, beforeVol)
+        XCTAssertTrue(noVol.2.requests(matchingPath: "/me/player/volume").isEmpty)
 
         // supports_volume=false but a real volume_percent exists: try vol once and let
         // Spotify be the authority instead of rejecting it locally.
+        var volumeOnlyCurrent = 55
         let volumeOnly = makeServiceFixture { request in
-            if request.url.path.hasSuffix("/me/player/volume") { return emptyResponse(status: 204) }
+            if request.url.path.hasSuffix("/me/player/volume") {
+                volumeOnlyCurrent = Int(queryValues(request.url)["volume_percent"] ?? "") ?? volumeOnlyCurrent
+                return emptyResponse(status: 204)
+            }
+            if request.url.path.hasSuffix("/me/player/devices") {
+                return makeJSONResponse(["devices": [
+                    ["id": "dev1", "name": "iPhone", "type": "Smartphone", "is_active": true,
+                     "is_restricted": false, "volume_percent": volumeOnlyCurrent, "supports_volume": false]
+                ]])
+            }
             if request.url.path.hasSuffix("/me/player") {
                 return makeJSONResponse(playbackJSON(volume: 55, supportsVolume: false))
             }
@@ -1359,6 +1410,118 @@ final class SpotifyServiceTests: XCTestCase {
         XCTAssertEqual(transport.requests(matchingPath: "/me/player/volume").count, 1)
     }
 
+    func testSelectedDeviceBWhileAActiveUsesBForCapabilityWriteAndReadback() async {
+        var bVolume = 35
+        var writes: [(id: String?, value: Int)] = []
+        let fixture = makeServiceFixture { request in
+            if request.url.path.hasSuffix("/me/player/devices") {
+                return makeJSONResponse(["devices": [
+                    ["id": "devA", "name": "Phone A", "type": "Smartphone", "is_active": true,
+                     "is_restricted": false, "volume_percent": -1, "supports_volume": false],
+                    ["id": "devB", "name": "Speaker B", "type": "Speaker", "is_active": false,
+                     "is_restricted": false, "volume_percent": bVolume, "supports_volume": true]
+                ]])
+            }
+            if request.url.path.hasSuffix("/me/player/volume") {
+                let query = queryValues(request.url)
+                let value = Int(query["volume_percent"] ?? "") ?? -1
+                writes.append((query["device_id"], value))
+                bVolume = value
+                return emptyResponse(status: 204)
+            }
+            if request.url.path.hasSuffix("/me/player") {
+                // Active A's playback snapshot has no usable volume; it must not be used for B.
+                return makeJSONResponse(playbackJSON(volume: -1, supportsVolume: false))
+            }
+            if request.url.path.hasSuffix("/me/library/contains") { return makeJSONResponse([false]) }
+            return emptyResponse()
+        }
+        let (service, _, _, store, _, _, clock) = fixture
+        seedValidTokens(store)
+        let ctx = { makeContext(clock: clock.clock, deadlineMillis: 7000) }
+        _ = await service.handle(request("enter"), context: ctx())
+
+        let stateB = await service.handle(request("volstate", args: ["d": "devB"], cid: nil), context: ctx())
+        XCTAssertEqual(stateB.data?["di"] as? String, "devB")
+        XCTAssertEqual(stateB.data?["vo"] as? Int, 35)
+        XCTAssertEqual(stateB.data?["xp"] as? Int, 1)
+
+        let writeB = await service.handle(request("vol", args: ["v": 41, "d": "devB"], cid: "volselb1"), context: ctx())
+        XCTAssertTrue(writeB.isSuccess)
+        XCTAssertEqual(writeB.data?["di"] as? String, "devB")
+        XCTAssertEqual(writeB.data?["vo"] as? Int, 41)
+        XCTAssertEqual(writes.count, 1)
+        XCTAssertEqual(writes.first?.id, "devB")
+        XCTAssertEqual(writes.first?.value, 41)
+
+        // Auto resolves active A and reports/uses A's own capability, not B's or a snapshot.
+        let stateA = await service.handle(request("volstate", args: [:], cid: nil), context: ctx())
+        XCTAssertEqual(stateA.data?["di"] as? String, "devA")
+        XCTAssertEqual(stateA.data?["xp"] as? Int, 0)
+        let writeA = await service.handle(request("vol", args: ["v": 50], cid: "volsela1"), context: ctx())
+        XCTAssertEqual(writeA.errorCode, ServiceErrorCode.novol)
+        XCTAssertEqual(writes.count, 1)
+    }
+
+    func testVolumeLatchSurvivesReopenAndClearsOnSignOut() async {
+        var allowWrite = false
+        var volumeWrites = 0
+        var deviceVolume = 40
+        let fixture = makeServiceFixture { request in
+            if request.url.path.hasSuffix("/me/player/devices") {
+                return makeJSONResponse(["devices": [
+                    ["id": "dev1", "name": "iPhone", "type": "Smartphone", "is_active": true,
+                     "is_restricted": false, "volume_percent": deviceVolume, "supports_volume": true]
+                ]])
+            }
+            if request.url.path.hasSuffix("/me/player/volume") {
+                volumeWrites += 1
+                if allowWrite {
+                    deviceVolume = Int(queryValues(request.url)["volume_percent"] ?? "") ?? deviceVolume
+                    return emptyResponse(status: 204)
+                }
+                return errorResponse(status: 403, reason: "VOLUME_CONTROL_DISALLOW",
+                                     message: "Cannot control volume")
+            }
+            if request.url.path.hasSuffix("/me/player") {
+                return makeJSONResponse(playbackJSON(volume: deviceVolume))
+            }
+            if request.url.path.hasSuffix("/me/library/contains") { return makeJSONResponse([false]) }
+            return emptyResponse()
+        }
+        let (service, auth, _, store, _, _, clock) = fixture
+        seedValidTokens(store)
+        let firstCtx = { makeContext(clock: clock.clock, deadlineMillis: 7000, sid: "sessionone") }
+        let reopenCtx = { makeContext(clock: clock.clock, deadlineMillis: 7000, sid: "sessiontwo") }
+
+        let initial = await service.handle(request("volstate", args: ["d": "dev1"], cid: nil, sid: "sessionone"), context: firstCtx())
+        XCTAssertEqual(initial.data?["la"] as? Int, 0)
+        let rejected = await service.handle(request("vol", args: ["v": 50, "d": "dev1"], cid: "volreject1", sid: "sessionone"), context: firstCtx())
+        XCTAssertEqual(rejected.errorCode, ServiceErrorCode.novol)
+        XCTAssertEqual(volumeWrites, 1)
+
+        // Page reopen rotates some state, but the phone latch stays for this device.
+        let reopened = await service.handle(request("volstate", args: ["d": "dev1"], cid: nil, sid: "sessiontwo"), context: reopenCtx())
+        XCTAssertEqual(reopened.data?["la"] as? Int, 1)
+        XCTAssertEqual(reopened.data?["xp"] as? Int, 0)
+        let retry = await service.handle(request("vol", args: ["v": 55, "d": "dev1"], cid: "volreject2", sid: "sessiontwo"), context: reopenCtx())
+        XCTAssertEqual(retry.errorCode, ServiceErrorCode.novol)
+        XCTAssertEqual(volumeWrites, 1, "reopen must not retry a latched device")
+
+        // Sign-out/auth reset clears the latch.
+        auth.signOut()
+        seedValidTokens(store)
+        allowWrite = true
+        let resetCtx = { makeContext(clock: clock.clock, deadlineMillis: 7000, sid: "sessionthree") }
+        let afterReset = await service.handle(request("volstate", args: ["d": "dev1"], cid: nil, sid: "sessionthree"), context: resetCtx())
+        XCTAssertEqual(afterReset.data?["la"] as? Int, 0)
+        XCTAssertEqual(afterReset.data?["xp"] as? Int, 1)
+        let allowed = await service.handle(request("vol", args: ["v": 55, "d": "dev1"], cid: "volreject3", sid: "sessionthree"), context: resetCtx())
+        XCTAssertTrue(allowed.isSuccess)
+        XCTAssertEqual(volumeWrites, 2)
+        XCTAssertEqual(allowed.data?["vo"] as? Int, 55)
+    }
+
     func testVolumeStateWithoutActiveDeviceFailsCleanly() async {
         let fixture = makeServiceFixture { request in
             if request.url.path.hasSuffix("/me/player/devices") {
@@ -1382,8 +1545,10 @@ final class SpotifyServiceTests: XCTestCase {
         let fixture = makeServiceFixture(initialTokens: makeTokens()) { request in
             if request.url.path.hasSuffix("/me/player/devices") {
                 return makeJSONResponse(["devices": [
-                    ["id": "dev123", "name": "iPhone", "type": "Smartphone", "is_active": true, "is_restricted": false],
-                    ["id": "restricted9", "name": "Restricted", "type": "Speaker", "is_active": false, "is_restricted": true]
+                    ["id": "dev123", "name": "iPhone", "type": "Smartphone", "is_active": true,
+                     "is_restricted": false, "volume_percent": 55, "supports_volume": true],
+                    ["id": "restricted9", "name": "Restricted", "type": "Speaker", "is_active": false,
+                     "is_restricted": true, "volume_percent": 20, "supports_volume": true]
                 ]])
             }
             if request.url.path.hasSuffix("/me/player") {

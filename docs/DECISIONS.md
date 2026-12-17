@@ -373,3 +373,12 @@ Short, dated architectural/product decisions. The full reasoning lives in
   session or route. It is reachable only by explicit watch debug buttons;
   Spotify rejection never invokes it. If readback does not change, the step
   fails.
+
+## 2026-12-18 — WP-1.0.11 follow-up decision
+
+- **D-038 — Volume state is single-device and phone-owned.** Spotify volume
+  capability, write and readback all resolve one Connect device by id; the
+  active playback snapshot is never substituted for another device. The phone
+  latches `VOLUME_CONTROL_DISALLOW` per device across page reopen and clears it
+  on auth reset; the watch has no persistent volume block. Refresh cancels
+  pending debounced input and ignores stale replies.

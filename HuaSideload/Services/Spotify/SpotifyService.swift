@@ -117,6 +117,9 @@ final class SpotifyService: CompanionService, ObservableObject {
     private func handleTokensCleared() {
         // Do not cancel the active fetch here: invalid_grant is detected inside that fetch and
         // must still be returned to its caller as `reauth`; only cached playback state is cleared.
+        // Auth reset also clears the per-device volume latch so a new account/authorization
+        // starts clean. Session/page changes do not clear it.
+        volumeLatch.removeAll()
         resetSessionCaches()
     }
 
@@ -343,6 +346,34 @@ final class SpotifyService: CompanionService, ObservableObject {
 
     // MARK: - Devices
 
+    private func volumePayload(for device: SpotifyDeviceSummary) -> [String: Any] {
+        let latched = volumeLatch.contains(device.id)
+        let known = device.supportsVolume || device.volume >= 0
+        let supported = known && !latched && !device.isRestricted
+        return ["di": ProtocolCodec.truncateUTF8(device.id, maxBytes: 64),
+                "dn": ProtocolCodec.truncateUTF8(device.name, maxBytes: 60),
+                "vo": device.volume,
+                "xp": supported ? 1 : 0,
+                "la": latched ? 1 : 0]
+    }
+
+    // Resolves the exact Connect device used for capability, write and readback. An explicit
+    // `d` always selects that listed device, even when another device is active; without `d`
+    // the active device is resolved once and its id is then reused for the write.
+    private func resolveVolumeDevice(requestedID: String?, budget: SpotifyBudget) async throws -> SpotifyDeviceSummary {
+        let devices = try await fetchDeviceSummaries(budget: budget)
+        if let requestedID, !requestedID.isEmpty {
+            guard let device = devices.first(where: { $0.id == requestedID }) else {
+                throw SpotifyAPIError.noDevice
+            }
+            return device
+        }
+        guard let active = devices.first(where: { $0.isActive }) else {
+            throw SpotifyAPIError.noDevice
+        }
+        return active
+    }
+
     private func handleVolumeState(args: [String: Any], budget: SpotifyBudget) async -> ServicePayload {
         var requestedID = ""
         if let raw = args["d"], !(raw is NSNull) {
@@ -353,29 +384,55 @@ final class SpotifyService: CompanionService, ObservableObject {
         }
         counters.deviceRequests += 1
         do {
-            let devices = try await fetchDeviceSummaries(budget: budget)
-            let target: SpotifyDeviceSummary?
-            if requestedID.isEmpty {
-                target = devices.first(where: { $0.isActive })
-            } else {
-                target = devices.first(where: { $0.id == requestedID })
-            }
-            guard let device = target else {
-                return failurePayload(.noDevice, op: "volstate")
-            }
-            let latched = volumeLatch.contains(device.id)
-            let known = device.supportsVolume || device.volume >= 0
-            let supported = known && !latched && !device.isRestricted
-            return .ok(["di": ProtocolCodec.truncateUTF8(device.id, maxBytes: 64),
-                        "dn": ProtocolCodec.truncateUTF8(device.name, maxBytes: 60),
-                        "vo": device.volume,
-                        "xp": supported ? 1 : 0,
-                        "la": latched ? 1 : 0])
+            let device = try await resolveVolumeDevice(requestedID: requestedID, budget: budget)
+            return .ok(volumePayload(for: device))
         } catch let error as SpotifyAPIError {
             return failurePayload(error, op: "volstate")
         } catch {
             if Task.isCancelled { return .failure(code: .canceled) }
             return failurePayload(.network, op: "volstate")
+        }
+    }
+
+    private func setVolumeVerified(volume: Int, deviceID: String?, budget: SpotifyBudget) async -> ServicePayload {
+        if let deviceID, volumeLatch.contains(deviceID) {
+            return failurePayload(.noVolume, op: "vol")
+        }
+        do {
+            let target = try await resolveVolumeDevice(requestedID: deviceID, budget: budget)
+            if volumeLatch.contains(target.id) {
+                return failurePayload(.noVolume, op: "vol")
+            }
+            let known = target.supportsVolume || target.volume >= 0
+            guard known, !target.isRestricted else {
+                return failurePayload(.noVolume, op: "vol")
+            }
+            do {
+                _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
+                    try await api.setVolume(token: token, percent: volume, budget: requestBudget, deviceID: target.id)
+                }
+            } catch SpotifyAPIError.noVolume {
+                volumeLatch.insert(target.id)
+                host?.log(.info, "Spotify vol latched disallow device=\(sanitizeLogToken(target.name))")
+                return failurePayload(.noVolume, op: "vol")
+            }
+            // Read back from the same resolved device, never from the active playback snapshot.
+            do {
+                let after = try await fetchDeviceSummaries(budget: budget)
+                guard let verified = after.first(where: { $0.id == target.id }), verified.volume >= 0 else {
+                    host?.log(.info, "Spotify vol readback unavailable device=\(sanitizeLogToken(target.name))")
+                    return .failure(code: .volfail)
+                }
+                host?.log(.info, "Spotify vol ok device=\(sanitizeLogToken(verified.name)) before=\(target.volume) requested=\(volume) readback=\(verified.volume)")
+                return .ok(volumePayload(for: verified))
+            } catch let error as SpotifyAPIError {
+                return failurePayload(error, op: "vol")
+            }
+        } catch let error as SpotifyAPIError {
+            return failurePayload(error, op: "vol")
+        } catch {
+            if Task.isCancelled { return .failure(code: .canceled) }
+            return failurePayload(.network, op: "vol")
         }
     }
 
@@ -645,23 +702,8 @@ final class SpotifyService: CompanionService, ObservableObject {
                 guard let volume = intArg(args["v"]), (0...100).contains(volume) else {
                     throw SpotifyAPIError.badArguments
                 }
-                if let deviceID, volumeLatch.contains(deviceID) {
-                    throw SpotifyAPIError.noVolume
-                }
-                // Some Spotify Connect devices report supports_volume=false while still
-                // exposing volume_percent. Try the command and let Spotify reject it; only
-                // skip the network when there is no volume information at all.
-                if let cache = lastPlayback, cache.state.supportsVolume == false, cache.state.volume < 0 {
-                    throw SpotifyAPIError.noVolume
-                }
-                do {
-                    _ = try await authorizedRequest(budget: budget) { [api] token, requestBudget in
-                        try await api.setVolume(token: token, percent: volume, budget: requestBudget, deviceID: deviceID)
-                    }
-                } catch SpotifyAPIError.noVolume {
-                    if let deviceID { volumeLatch.insert(deviceID) }
-                    throw SpotifyAPIError.noVolume
-                }
+                // Capability, write and readback all use the same resolved Connect device.
+                return await setVolumeVerified(volume: volume, deviceID: deviceID, budget: budget)
 
             case "shuffle":
                 guard let on = intArg(args["on"]), on == 0 || on == 1 else {
