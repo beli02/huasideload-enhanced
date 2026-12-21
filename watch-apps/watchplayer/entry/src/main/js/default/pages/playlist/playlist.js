@@ -274,6 +274,12 @@ export default {
         }
     },
 
+    onSwipe(event) {
+        if (event && event.direction === 'right') {
+            this.goLists();
+        }
+    },
+
     goLists() {
         var that = this;
         selection.navigate(router, 'pages/playlists/playlists', {}, function (error) {

@@ -148,8 +148,10 @@ struct HuaweiPacket {
     static let magic: UInt8 = 0x5A
     static let resultSuccess = 0x186A0
 
-    // Commands whose body is not TLV (HuaweiPacket.parseData)
-    private static let nonTLVCommands: Set<[UInt8]> = [[0x0A, 0x05], [0x28, 0x06], [0x2C, 0x05], [0x1C, 0x05]]
+    // Commands whose body is not TLV (HuaweiPacket.parseData). 0x2C/0x05 is intentionally NOT here:
+    // an encrypted block body (TLV 0x7C marker) must go through the generic decrypt path; an
+    // unencrypted body simply keeps its raw bytes around a harmless TLV parse attempt.
+    private static let nonTLVCommands: Set<[UInt8]> = [[0x0A, 0x05], [0x28, 0x06], [0x1C, 0x05]]
 
     let serviceId: UInt8
     let commandId: UInt8

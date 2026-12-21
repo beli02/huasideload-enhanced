@@ -9,6 +9,14 @@ enum ServiceAccess: String, Equatable {
     case perApp     // every real service; needs verified identity + explicit per-app grant
 }
 
+// Request origin inside the phone. Watch-app requests use the router's identity and
+// per-app grants; internal features (the native Music card) are authorized separately by
+// their owning feature and must not rotate or cancel a watch app's Spotify page session.
+enum ServiceClient: Equatable {
+    case watchApp
+    case musicCard
+}
+
 enum ServiceErrorCode: String, Equatable {
     case bad, ver, nosvc, noop, auth, reauth, premium, nodevice, novol, volfail
     case rate, quota, net, api
@@ -72,6 +80,21 @@ struct ServiceContext {
     let deadline: ServiceDeadline
     let clock: PlatformClock
     let package: String
+    let client: ServiceClient
+
+    init(identity: VerifiedAppIdentity?,
+         sessionID: String,
+         deadline: ServiceDeadline,
+         clock: PlatformClock,
+         package: String,
+         client: ServiceClient = .watchApp) {
+        self.identity = identity
+        self.sessionID = sessionID
+        self.deadline = deadline
+        self.clock = clock
+        self.package = package
+        self.client = client
+    }
 
     func remainingMillis() -> Int64 {
         deadline.remainingMillis(clock: clock)

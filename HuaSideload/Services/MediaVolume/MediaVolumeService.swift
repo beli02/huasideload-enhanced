@@ -10,7 +10,7 @@ final class MediaVolumeService: CompanionService, ObservableObject {
     let id = "mv"
     let displayName = "iPhone volume"
     let access: ServiceAccess = .perApp
-    let mutatingOps: Set<String> = ["step"]
+    let mutatingOps: Set<String> = ["step", "set"]
     let defaultEnabled = false
 
     private weak var host: CompanionServiceHost?
@@ -50,6 +50,8 @@ final class MediaVolumeService: CompanionService, ObservableObject {
             return .ok(payload(reading: reading, applied: nil))
         case "step":
             return await step(request, context: context)
+        case "set":
+            return await setVolume(request, context: context)
         default:
             return .failure(code: .noop)
         }
@@ -72,7 +74,7 @@ final class MediaVolumeService: CompanionService, ObservableObject {
     }
 
     private func step(_ request: ServiceRequest, context: ServiceContext) async -> ServicePayload {
-        guard let system, let reading = Optional(system.reading()), reading.available else {
+        guard let system, let initial = Optional(system.reading()), initial.available else {
             log("step failed: unavailable")
             return .failure(code: .novol)
         }
@@ -83,40 +85,90 @@ final class MediaVolumeService: CompanionService, ObservableObject {
         let direction = rawDirection.intValue
         guard direction == 1 || direction == -1 else { return .failure(code: .bad) }
 
-        let requested = MediaVolumeMath.requested(before: reading.percent, direction: direction)
-        guard requested != reading.percent else {
-            return fail(.unchanged, before: reading, requested: requested, after: reading, applied: false)
+        // One explicit tap gets one write. The active session supplies its starting level.
+        let initialDiagnostics = system.volumeDiagnostics()
+        let verificationMillis = min(readbackDelayMillis, max(0, context.remainingMillis() - 200))
+        let writeReport = await system.step(direction, matching: initial,
+                                            verifyForMillis: verificationMillis) {
+            context.remainingMillis() > 0
         }
-        let sent = system.setPercent(requested)
-        if readbackDelayMillis > 0 {
-            do {
-                try await context.clock.sleep(min(readbackDelayMillis, max(0, context.remainingMillis() - 200)))
-            } catch {
-                return .failure(code: .canceled)
-            }
+        return finish(writeReport, initial: initial, initialDiagnostics: initialDiagnostics, system: system)
+    }
+
+    private func setVolume(_ request: ServiceRequest, context: ServiceContext) async -> ServicePayload {
+        guard let system, let initial = Optional(system.reading()), initial.available else {
+            log("set failed: unavailable")
+            return .failure(code: .novol)
         }
-        let after = system.reading()
+        guard let rawTarget = request.args["v"] as? NSNumber,
+              CFGetTypeID(rawTarget) != CFBooleanGetTypeID() else {
+            return .failure(code: .bad)
+        }
+        let target = rawTarget.intValue
+        guard target >= 0, target <= 100 else { return .failure(code: .bad) }
+
+        let initialDiagnostics = system.volumeDiagnostics()
+        let verificationMillis = min(readbackDelayMillis, max(0, context.remainingMillis() - 200))
+        let writeReport = await system.set(target, matching: initial,
+                                           verifyForMillis: verificationMillis) {
+            context.remainingMillis() > 0
+        }
+        return finish(writeReport, initial: initial, initialDiagnostics: initialDiagnostics, system: system)
+    }
+
+    private func finish(_ writeReport: MediaVolumeWriteReport, initial: MediaVolumeReading,
+                        initialDiagnostics: String, system: MediaVolumeSystem) -> ServicePayload {
+        let write = writeReport.outcome
+        let reading = writeReport.before
+        let requested = writeReport.target
+        let diagnostics = system.volumeDiagnostics()
+        if !initialDiagnostics.isEmpty || !diagnostics.isEmpty {
+            log("probe before[\(initialDiagnostics)] after[\(diagnostics)]")
+        }
+        if initial.percent != reading.percent {
+            log("level refreshed on activation: inactive=\(initial.percent) active=\(reading.percent)")
+        }
+        if write == .atLimit {
+            let restored = writeReport.after
+            lastResult = "At limit: \(reading.percent)%"
+            log("step at limit route=\(reading.route) before=\(reading.percent) target=\(requested) after=\(reading.percent)")
+            logPostRestoreIfDifferent(active: reading, restored: restored)
+            return .ok(payload(reading: reading, applied: MediaVolumeStepResult(before: reading.percent,
+                requested: requested, after: reading.percent, route: reading.route, applied: false)))
+        }
+        guard write == .assigned, let whileActive = writeReport.whileActive else {
+            return failWrite(write, before: reading, target: requested, after: writeReport.after)
+        }
+        // The session is active during this readback. A reading taken after restore can be
+        // stale (for example 0 while locked), so it is diagnostic only.
         let outcome = MediaVolumeStepper.classify(before: reading,
                                                   requested: requested,
-                                                  after: after,
-                                                  applied: sent)
+                                                  after: whileActive,
+                                                  write: write)
         switch outcome {
         case .success(let result):
             stepCount += 1
             lastResult = "\(result.before)% -> \(result.after)% (\(result.route))"
-            log("step ok route=\(result.route) before=\(result.before) requested=\(result.requested) readback=\(result.after)")
-            return .ok(payload(reading: system.reading(), applied: result))
+            log("step ok route=\(result.route) before=\(result.before) target=\(result.requested) after=\(result.after)")
+            logPostRestoreIfDifferent(active: whileActive, restored: writeReport.after)
+            return .ok(payload(reading: whileActive, applied: result))
         case .failure(let error, let result):
             lastResult = "Failed: \(error)"
-            log("step failed: \(error) route=\(result.route) before=\(result.before) requested=\(result.requested) readback=\(result.after)")
+            log("step failed: \(error) route=\(reading.route)->\(whileActive.route) before=\(result.before) target=\(requested) after=\(result.after)")
             return .failure(code: .volfail)
         }
     }
 
-    private func fail(_ error: MediaVolumeError, before: MediaVolumeReading,
-                      requested: Int, after: MediaVolumeReading, applied: Bool) -> ServicePayload {
-        lastResult = "Failed: \(error)"
-        log("step failed: \(error) route=\(before.route)->\(after.route) before=\(before.percent) requested=\(requested) readback=\(after.percent)")
+    private func logPostRestoreIfDifferent(active: MediaVolumeReading, restored: MediaVolumeReading) {
+        guard restored.percent != active.percent || !active.matchesOutput(restored) else { return }
+        log("post-restore diagnostic active=\(active.percent)% activeRoute=\(active.route) restored=\(restored.percent)% restoredRoute=\(restored.route) (not used for verification)")
+    }
+
+    private func failWrite(_ write: MediaVolumeWriteOutcome, before: MediaVolumeReading,
+                           target: Int, after: MediaVolumeReading) -> ServicePayload {
+        let reason = write.stopReason ?? "write failed"
+        lastResult = "Failed: \(reason)"
+        log("step failed: \(reason) route=\(before.route)->\(after.route) before=\(before.percent) target=\(target) after=\(after.percent)")
         return .failure(code: .volfail)
     }
 
@@ -135,16 +187,31 @@ enum MediaVolumeStepper {
     static func classify(before: MediaVolumeReading,
                          requested: Int,
                          after: MediaVolumeReading,
-                         applied: Bool) -> Outcome {
+                         write: MediaVolumeWriteOutcome) -> Outcome {
+        let applied = write == .assigned
         let result = MediaVolumeStepResult(before: before.percent,
                                            requested: requested,
                                            after: after.percent,
                                            route: after.route,
                                            applied: applied && after.percent != before.percent)
         if !applied { return .failure(.writeFailed, result) }
-        if after.route != before.route { return .failure(.routeChanged, result) }
+        if !before.matchesOutput(after) {
+            return .failure(.routeChanged, result)
+        }
         // No observed change is a failure even if the write reported success.
         if after.percent == before.percent { return .failure(.unchanged, result) }
+        // Readback must move in the requested direction.
+        if requested > before.percent {
+            guard after.percent > before.percent else { return .failure(.wrongDirection, result) }
+        } else if requested < before.percent {
+            guard after.percent < before.percent else { return .failure(.wrongDirection, result) }
+        } else {
+            return .failure(.unchanged, result)
+        }
+        // Readback must land near the target, within one hardware-volume step.
+        guard abs(after.percent - requested) <= MediaVolumeMath.hardwareStepTolerancePercent else {
+            return .failure(.overshoot, result)
+        }
         return .success(result)
     }
 }

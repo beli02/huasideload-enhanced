@@ -23,7 +23,7 @@ function shortLocalError(code) {
     if (code === 'disabled') { return 'Enable in HuaSideload'; }
     if (code === 'denied') { return 'Approve in HuaSideload'; }
     if (code === 'unverified') { return 'Verify app in HuaSideload'; }
-    if (code === 'volfail') { return 'No volume change'; }
+    if (code === 'volfail') { return 'Step blocked or unverified. Check HuaSideload log.'; }
     if (code === 'novol') { return 'No audio route'; }
     if (code === 'timeout' || code === 'send' || code === 'net') { return 'Disconnected'; }
     return viewLib.shortError(code || 'api');
@@ -74,6 +74,10 @@ export default {
     onShow() {
         this.visible = true;
         this.epoch += 1;
+        this.clearTimers();
+        this.releaseCrown();
+        this.sliderDisabled = true;
+        this.spotifyDeviceId = '';
         this.busy = false;
         this.localBusy = false;
         this.volumeBlocked = false;
@@ -84,9 +88,10 @@ export default {
         this.stateTitle = 'Loading';
         this.stateHint = 'Reading Spotify volume';
         this.localShown = false;
+        var token = this.epoch;
         var that = this;
         selection.load(function () {
-            if (!that.alive || !that.visible) {
+            if (!that.alive || !that.visible || that.epoch !== token) {
                 return;
             }
             that.deviceLine = selection.deviceName
@@ -101,8 +106,8 @@ export default {
             } catch (e) {
                 // Ignore lifecycle errors.
             }
-            that.readVolumeState();
             that.readLocalState();
+            that.readVolumeState(selection.deviceId);
         });
     },
 
@@ -184,14 +189,13 @@ export default {
         }
     },
 
-    readVolumeState() {
+    readVolumeState(targetId) {
         if (!this.companionReady || !this.visible) {
             return;
         }
         // The phone keeps the per-device latch. Always ask it on reopen/refresh so an
         // auth reset can clear the latch; there is no persistent watch-side short circuit.
         var token = this.epoch;
-        var targetId = this.spotifyDeviceId || selection.deviceId;
         var args = targetId ? { d: targetId } : {};
         var that = this;
         try {
@@ -200,13 +204,17 @@ export default {
                     return;
                 }
                 if (result && result.ok === 1 && result.d) {
+                    if (targetId && result.d.di !== targetId) {
+                        that.showSpotifyBlocked('Volume device changed', 'Tap Refresh');
+                        return;
+                    }
                     that.applyVolumeState(result.d);
                 } else if (result && result.e === 'canceled') {
                     // Ignore superseded reads.
                 } else {
                     var code = (result && result.e) || 'api';
                     if (that.unverified) {
-                        that.showUnverified('Level unverified · tap Refresh');
+                        that.showUnverified('Tap Refresh');
                     } else if (code === 'nodevice') {
                         that.showSpotifyBlocked('No active playback', 'Start Spotify on a device');
                     } else {
@@ -216,7 +224,11 @@ export default {
                 }
             }, { budget: 6000, priority: 1 });
         } catch (e) {
-            this.showSpotifyBlocked('Error', 'Tap Refresh');
+            if (this.unverified) {
+                this.showUnverified('Tap Refresh');
+            } else {
+                this.showSpotifyBlocked('Error', 'Tap Refresh');
+            }
         }
     },
 
@@ -236,9 +248,7 @@ export default {
         }
         var level = Number(data.vo);
         if (isNaN(level) || level < 0) {
-            // The phone accepted the write but has no verified readback yet. Keep the
-            // previous slider position, show the level as unverified, and do not PUT again.
-            this.showUnverified('Level unverified · tap Refresh');
+            this.showUnverified('Tap Refresh');
             return;
         }
         this.volumeBlocked = false;
@@ -258,17 +268,10 @@ export default {
 
     showUnverified(hint) {
         this.unverified = true;
-        this.volumeBlocked = false;
-        this.showState = false;
-        this.showControls = true;
-        this.sliderDisabled = false;
         this.volumeText = '--';
         this.lastConfirmed = -1;
-        this.hint = hint;
         this.err = '';
-        var that = this;
-        this.clearTimers();
-        this.focusTimer = setTimeout(function () { that.focusCrown(); }, 150);
+        this.showSpotifyBlocked('Level unverified', hint);
     },
 
     handleUnverified(data, targetId) {
@@ -276,9 +279,9 @@ export default {
         this.deviceLine = selection.deviceName
             ? ('Selected: ' + viewLib.truncateText(selection.deviceName, 24))
             : viewLib.truncateText(data.dn || 'Spotify', 30);
-        this.showUnverified('Level unverified · refreshing');
+        this.showUnverified('Checking the device volume');
         // Refresh the same resolved device with volstate only; never repeat the PUT.
-        this.readVolumeState();
+        this.readVolumeState(targetId);
     },
 
     showSpotifyBlocked(title, hint) {
@@ -409,8 +412,7 @@ export default {
                 if (result && result.ok === 1 && result.d && Number(result.d.xp || 0) === 1) {
                     that.localShown = true;
                     that.localColor = '#ffffff';
-                    that.localText = 'Ready · ' + viewLib.truncateText(result.d.rt || 'route', 34) +
-                        ' · ' + (Number(result.d.vo) || 0) + '%';
+                    that.localText = (Number(result.d.vo) || 0) + '% · iPhone speaker';
                 } else {
                     that.localShown = false;
                 }
@@ -420,13 +422,21 @@ export default {
         }
     },
 
-    localStep(direction) {
-        if (this.localBusy || !this.visible || !this.companionReady) {
+    localDown() {
+        this.localStep(-1, 'Lowering...');
+    },
+
+    localUp() {
+        this.localStep(1, 'Raising...');
+    },
+
+    localStep(direction, pending) {
+        if (!this.localShown || this.localBusy || !this.visible || !this.companionReady) {
             return;
         }
         this.localBusy = true;
         this.localColor = '#7a7a7a';
-        this.localText = 'Sending one step...';
+        this.localText = pending;
         var token = this.epoch;
         var that = this;
         try {
@@ -451,9 +461,6 @@ export default {
         }
     },
 
-    localUp() { this.localStep(1); },
-    localDown() { this.localStep(-1); },
-
     showError(title, hint) {
         this.showState = true;
         this.showControls = false;
@@ -464,12 +471,6 @@ export default {
     },
 
     doRefresh() {
-        // Cancel pending debounce/input and invalidate in-flight replies before refreshing.
-        this.clearTimers();
-        this.releaseCrown();
-        this.epoch += 1;
-        this.busy = false;
-        this.localBusy = false;
         this.onShow();
     },
 
@@ -480,6 +481,12 @@ export default {
             router.replace({ uri: 'pages/player/player' });
         } catch (e) {
             this.err = 'Navigation error';
+        }
+    },
+
+    onSwipe(event) {
+        if (event && event.direction === 'right') {
+            this.goBack();
         }
     }
 };

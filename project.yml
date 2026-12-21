@@ -12,6 +12,12 @@ targets:
   HuaSideload:
     type: application
     platform: iOS
+    # HealthKit write-back (Apple Health). Effective once the app is signed with the entitlement
+    # (e.g. by Signulous); the runtime degrades with named diagnostics when it is missing.
+    entitlements:
+      path: HuaSideload/HuaSideload.entitlements
+      properties:
+        com.apple.developer.healthkit: true
     sources:
       - path: HuaSideload
         excludes: ["Info.plist"]
@@ -30,8 +36,16 @@ targets:
       properties:
         CFBundleDisplayName: HuaSideload
         CFBundleShortVersionString: "1.5.3"
-        CFBundleVersion: "14"
+        CFBundleVersion: "27"
         NSBluetoothAlwaysUsageDescription: Needed to connect to your Huawei watch over Bluetooth.
+        NSLocationWhenInUseUsageDescription: Used to fetch the weather for your current location on the watch. Nothing leaves your device except your weather request to Open-Meteo.
+        NSContactsUsageDescription: Shows your contacts on the watch (Contacts). Nothing leaves your device.
+        NSPhotoLibraryAddUsageDescription: Saves screenshots taken on the watch into Apple Photos.
+        NSFullCalendarUsageDescription: Shows your upcoming events on the watch (Calendar). Nothing leaves your device.
+        NSCalendarsUsageDescription: Shows your upcoming events on the watch (Calendar). Nothing leaves your device.
+        # HealthKit write-back (Apple Health section in the Health tab)
+        NSHealthShareUsageDescription: Stores your watch's measurements (steps, energy, distance, heart rate, blood oxygen) in Apple Health.
+        NSHealthUpdateUsageDescription: Stores your watch's measurements (steps, energy, distance, heart rate, blood oxygen) in Apple Health.
         # Public Spotify Client ID from Config/local.env (never a client secret). Empty = Spotify settings explains how to configure it.
         SpotifyClientID: ${SPOTIFY_CLIENT_ID}
         # Spotify OAuth redirect for Authorization Code + PKCE; must match the Spotify Developer Dashboard exactly.

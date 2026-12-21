@@ -10,47 +10,47 @@
 
 .topbar {
   width: 360px;
-  height: 44px;
+  height: 52px;
   flex-direction: row;
   align-items: center;
   margin-top: 14px;
 }
 
 .linktext {
-  width: 124px;
-  height: 28px;
+  width: 80px;
+  height: 30px;
   font-size: 15px;
   color: #1db954;
   text-align: left;
 }
 
 .volbtn {
-  width: 112px;
-  height: 44px;
-  border-radius: 14px;
+  width: 128px;
+  height: 52px;
+  border-radius: 16px;
   background-color: #1c1c1c;
   justify-content: center;
   align-items: center;
 }
 
 .gap6 {
-  width: 6px;
-  height: 44px;
+  width: 8px;
+  height: 52px;
 }
 
 .refreshbtn {
-  width: 104px;
-  height: 44px;
-  border-radius: 14px;
+  width: 132px;
+  height: 52px;
+  border-radius: 16px;
   background-color: #1c1c1c;
   justify-content: center;
   align-items: center;
 }
 
 .smallbtn {
-  width: 96px;
-  height: 28px;
-  font-size: 15px;
+  width: 112px;
+  height: 32px;
+  font-size: 17px;
   color: #ffffff;
   text-align: center;
 }
@@ -72,24 +72,24 @@
 
 .artrow {
   width: 360px;
-  height: 94px;
+  height: 68px;
   flex-direction: row;
   justify-content: center;
   align-items: center;
 }
 
 .art {
-  width: 88px;
-  height: 88px;
-  border-radius: 18px;
+  width: 62px;
+  height: 62px;
+  border-radius: 14px;
   background-color: #0b0b0b;
   justify-content: center;
   align-items: center;
 }
 
 .logoimg {
-  width: 84px;
-  height: 84px;
+  width: 60px;
+  height: 60px;
 }
 
 .title {
@@ -106,6 +106,35 @@
   font-size: 17px;
   color: #b3b3b3;
   text-align: center;
+}
+
+.volrow {
+  width: 360px;
+  height: 40px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+.vollabel {
+  width: 62px;
+  height: 28px;
+  font-size: 14px;
+  color: #b3b3b3;
+  text-align: left;
+}
+
+.volslider {
+  width: 226px;
+  height: 40px;
+}
+
+.volval {
+  width: 62px;
+  height: 28px;
+  font-size: 16px;
+  color: #ffffff;
+  text-align: right;
 }
 
 .device {

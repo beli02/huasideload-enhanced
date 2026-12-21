@@ -1,4 +1,4 @@
-<div class="page">
+<div class="page" onswipe="onSwipe">
   <div class="topbar">
     <div class="backbtn" onclick="goBack">
       <text class="smallbtn">Back</text>

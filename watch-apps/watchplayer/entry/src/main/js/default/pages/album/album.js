@@ -269,6 +269,12 @@ export default {
         }
     },
 
+    onSwipe(event) {
+        if (event && event.direction === 'right') {
+            this.goAlbums();
+        }
+    },
+
     goAlbums() {
         var that = this;
         selection.navigate(router, 'pages/albums/albums', {}, function (error) {

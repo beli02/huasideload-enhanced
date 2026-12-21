@@ -1,4 +1,4 @@
-<div class="page">
+<div class="page" onswipe="onSwipe">
   <div class="topbar">
     <text class="linktext" style="color: {{linkColor}};">{{linkText}}</text>
     <div class="volbtn" onclick="openVolume">
@@ -20,11 +20,18 @@
     </div>
     <text class="title">{{title}}</text>
     <text class="artist">{{artist}}</text>
-    <text class="device">{{deviceLine}}</text>
+
+    <div class="volrow" show="{{localShown}}">
+      <text class="vollabel">iPhone</text>
+      <slider class="volslider" ref="localVolumeSlider" min="0" max="100" step="1"
+              value="{{localVolume}}" onchange="onLocalVolumeChange" onclick="focusLocalVolume"></slider>
+      <text class="volval">{{localVolumeText}}</text>
+    </div>
+    <text class="device" show="{{!localShown}}">{{deviceLine}}</text>
 
     <div class="progresswrap">
-      <slider class="seek" min="0" max="100" value="{{seekValue}}"
-              onchange="onSeekChange"></slider>
+      <slider class="seek" ref="seekSlider" min="0" max="100" value="{{seekValue}}"
+              onchange="onSeekChange" onclick="focusSeek"></slider>
       <div class="timerow">
         <text class="time">{{elapsedText}}</text>
         <text class="status" style="color: {{statusColor}};">{{statusText}}</text>

@@ -310,6 +310,13 @@ struct ContentView: View {
     private var logSection: some View {
         Section {
             Toggle(L("Pairing diagnostics (no keys)", "Eşleşme tanılaması (anahtarsız)"), isOn: $pairingDiagnostics)
+            Button {
+                link.runCapabilityDump()
+            } label: {
+                Label(L("Capability dump (services, commands, bits)", "Yetenek dökümü (servisler, komutlar, bitler)"),
+                      systemImage: "list.bullet.clipboard")
+            }
+            .disabled(!link.isPaired || link.busy != nil)
             ForEach(link.log.reversed()) { LogRow(entry: $0, text: link.display($0)) }
         } header: {
             HStack {

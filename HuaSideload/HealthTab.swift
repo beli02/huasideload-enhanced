@@ -74,6 +74,8 @@ struct HealthSections: View {
         } footer: {
             Text(footerText)
         }
+
+        AppleHealthSection(link: link)
     }
 
     private var footerText: String {
@@ -116,6 +118,49 @@ struct HealthSections: View {
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+        }
+    }
+}
+
+// Apple Health write-back: writes the watch's measurements (steps, energy, distance, heart rate,
+// resting heart rate, SpO2) into Apple Health. Needs the HealthKit entitlement at signing time;
+// when it is missing, the status names it instead of failing silently.
+struct AppleHealthSection: View {
+    @ObservedObject var link: WatchLink
+
+    var body: some View {
+        Section {
+            Toggle(L("Sync to Apple Health", "Apple Health'a senkronla"), isOn: Binding(
+                get: { link.healthKitEnabled },
+                set: { link.healthKitEnabled = $0 }))
+            Text(L("Writes the watch's steps, energy, distance, heart rate and blood oxygen into Apple Health. Enabling backfills the last 7 days; every health read afterwards syncs the last day automatically.",
+                   "Saatin adım, enerji, mesafe, nabız ve kan oksijeni verilerini Apple Health'a yazar. Açınca son 7 gün geriye dönük yazılır; sonraki her sağlık okuması son bir günü otomatik senkronlar."))
+                .font(.caption).foregroundStyle(.secondary)
+            if !HealthKitWriter.featureAvailable {
+                Text(WatchLink.healthKitEntitlementIssue)
+                    .font(.caption).foregroundStyle(.orange)
+            } else if !link.healthKitVerified {
+                Text(L("If the app closes when you turn this on, your current signing does not support Apple Health — use a signing with the HealthKit entitlement (e.g. apptesters).",
+                       "Bunu açtığınızda uygulama kapanırsa, mevcut imzanız Apple Health'i desteklemiyor — HealthKit yetkisi olan bir imza kullanın (ör. apptesters)."))
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            if link.isHealthSyncing {
+                HStack { Spacer(); ProgressView().controlSize(.small); Spacer() }
+            } else if let issue = link.healthKitIssue {
+                Text(issue).font(.caption).foregroundStyle(.red).lineLimit(3)
+            } else if let last = link.healthKitLastSync {
+                Label(L("Synced \(last.formatted(date: .omitted, time: .shortened))",
+                        "\(last.formatted(date: .omitted, time: .shortened)) senkronlandı"),
+                      systemImage: "checkmark.circle")
+                    .font(.caption).foregroundStyle(.green)
+            }
+            if link.healthKitEnabled {
+                Button(L("Backfill 7 days", "7 günü geriye dönük yaz")) {
+                    Task { await link.syncToHealthKit(days: 7) }
+                }
+            }
+        } header: {
+            Text(L("Apple Health", "Apple Health"))
         }
     }
 }

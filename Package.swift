@@ -13,7 +13,8 @@ let package = Package(
             exclude: ["Assets.xcassets"],
             sources: ["HiChainJSON.swift", "HuaweiProtocol.swift", "Localization.swift", "Translations.swift", "PairingSetup.swift",
                       "WatchFaceSupport.swift", "WatchFacePackage.swift", "CredentialStore.swift", "HWTAnalyzer.swift",
-                      "HuaweiAuth.swift", "HiChainLite.swift", "HuaweiFeatures.swift",
+                      "HuaweiAuth.swift", "HiChainLite.swift", "HuaweiFeatures.swift", "HuaweiPhoneServices.swift",
+                      "HuaweiDataSync.swift",
                       "Platform/PlatformTypes.swift", "Platform/PlatformIdentity.swift", "Platform/PermissionStore.swift",
                       "Platform/BackoffPolicy.swift",
                       "Platform/ServiceRegistry.swift", "Platform/ProtocolCodec.swift", "Platform/ServiceRouter.swift",
@@ -21,7 +22,11 @@ let package = Package(
                       "Services/Spotify/SpotifyConfig.swift", "Services/Spotify/SpotifyModels.swift",
                       "Services/Spotify/SpotifyTokenStore.swift", "Services/Spotify/SpotifyAPIClient.swift",
                       "Services/Spotify/SpotifyAuthManager.swift", "Services/Spotify/SpotifyService.swift",
-                      "Services/MediaVolume/MediaVolumeModels.swift", "Services/MediaVolume/MediaVolumeService.swift"]
+                      "Services/Spotify/MusicBridge.swift",
+                        "Services/MediaVolume/MediaVolumeModels.swift", "Services/MediaVolume/MediaVolumeService.swift",
+                        "Services/FindPhone/FindPhoneAudioArbitration.swift",
+                        "Services/HealthKit/HealthKitMapper.swift", "Services/HealthKit/HealthKitEntitlements.swift",
+                        "HeartRateAlertLogic.swift"]
         ),
         .testTarget(
             name: "HuaSideloadParsingTests",

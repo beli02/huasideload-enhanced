@@ -3,6 +3,26 @@
 Short, dated architectural/product decisions. The full reasoning lives in
 [`PLATFORM_PLAN.md`](PLATFORM_PLAN.md); this file is the durable decision log.
 
+## HuaSideload architecture rules
+
+**D-039 (2026-12-18) — HuaSideload is the shared iPhone companion for
+watch apps.** We build the companion layer that lets the Fit 4 use iPhone
+capabilities. Design every new module and layer for reuse at its own boundary.
+
+- Watch apps send capability requests and render the results. HuaSideload
+  owns iPhone APIs, credentials, permissions, and capability availability.
+- Register each capability once through the existing service registry and
+  router. Use per-app grants for sensitive operations and keep transport,
+  service policy, and platform implementation at their respective boundaries.
+- Keep each iPhone capability reusable across watch apps. Give the service a
+  small interface that can be tested independently of Bluetooth and watch UI.
+- Treat iPhone media volume as its own capability (`mv`). Spotify Connect
+  volume remains in Spotify. Local volume requires an explicit request and
+  grant. The Fit 4 test reported a jump to maximum in both directions while
+  HuaSideload's readback stayed at 60%. Keep experimental writes disabled
+  until the replacement passes real-device verification. Crown control
+  requires separate locked-iPhone validation.
+
 ## 2026-12-16 — C1 baseline decisions
 
 - **D-001 — Fork under the user's account, keep upstream remote.**
@@ -382,3 +402,293 @@ Short, dated architectural/product decisions. The full reasoning lives in
   latches `VOLUME_CONTROL_DISALLOW` per device across page reopen and clears it
   on auth reset; the watch has no persistent volume block. Refresh cancels
   pending debounced input and ignores stale replies.
+## 2026-12-18 — HUA-MV-02 audio-session probe decision
+
+- **D-040 — Acquire the shared audio session only for the single foreground probe.**
+  `mv` checks that another Hua feature (watch speaker) is not using the session, then
+  snapshots prior configuration, configures `.playback` + `.mixWithOthers`, activates,
+  rereads starting output/level and rechecks foreground/deadline/cancellation before
+  one direct `slider.value` assignment. It restores prior configuration and releases
+  only the lease it acquired on every exit; no ducking, route overrides, silent loops,
+  synthetic touches, or automatic retries.
+
+- **D-041 — Detached one-view writer, one write per explicit tap.**
+  `SystemMediaVolume` keeps one off-screen `MPVolumeView` on the main actor and does
+  not require HuaSideload to be foregrounded or have a window. Each granted, deduped
+  explicit tap gets exactly one direct `slider.value` assignment scheduled on the next
+  main-queue turn after rechecking the slider, starting level, output identity,
+  deadline and cancellation; a bounded verification readback happens while the
+  exclusive audio-session lease is held, then the lease is released and prior
+  configuration restored on every exit. This supersedes the foreground gate and
+  one-attempt latch from D-040 while keeping `mv` default-off, per-app grants and
+  router `cid` deduplication.
+
+- **D-042 — Active-session volume is authoritative; post-restore read is diagnostic.**
+  After a locked-phone session becomes inactive, `AVAudioSession.outputVolume` can
+  report a stale 0 even after physical volume-up. `mv` therefore acquires and
+  activates its audio-session lease, waits a main-queue turn, reads the starting
+  level while active and computes the target from it; true 0/100 endpoints return
+  `No change` without a write. The active-session readback verifies success and
+  supplies the watch response while the lease is still held. A post-restore read
+  may be stale again, so it is logged only as a diagnostic and never rejects a
+  verified active write.
+
+- **D-043 — Resolve level from MPVolumeView/system notification when outputVolume is stale.**
+  On iOS 18+, `AVAudioSession.outputVolume` can stay stale after background/locked
+  physical volume changes even after reactivation. `mv` resolves the level from the
+  retained `MPVolumeView` slider and the system volume-change notification, using
+  `outputVolume` only as fallback, and logs all sources for device diagnosis.
+  WatchPlayer 1.0.16 exposes both `− iPhone` and `+ iPhone` buttons, each sending one
+  explicit `mv/step` direction.
+
+- **D-044 — Inline crown volume and right-swipe navigation.**
+  WatchPlayer 1.0.17 adds an inline iPhone volume slider on Now Playing with
+  crown focus, backed by a per-app `mv/set` absolute mutation using the same
+  guard/write/readback/cleanup path as `mv/step`. Seek and volume sliders transfer
+  crown focus when tapped. Subpages return on right-swipe; the main player exits
+  the app on right-swipe. This replaces the need to open the Volume page for the
+  normal local-volume flow.
+
+## 2026-12-19 — HUA Phase 1 native Music card bridge
+
+- **D-045 — Music card reuses the shared `sp` and `mv` services; volume uses `mv`.**
+  `PlatformFeature` sets `ownsMusicScreen = true` and delegates
+  `musicScreenOpened`/`musicButton` to `MusicBridge`, which calls the already
+  registered `SpotifyService` and `MediaVolumeService` instances directly (no
+  second auth stack, no router/permission bypass for watch apps). Transport
+  buttons map to `sp` `play`/`pause`/`prev`/`next`; volume up/down and absolute
+  volume map to `mv/step` and `mv/set`. `sp/vol` is never used for the card
+  because local iPhone Spotify returns `NO_VOLUME`. Watch volume steps (0…15)
+  convert to percent with rounding; the verified `mv` active-session readback is
+  published directly rather than re-reading `mv/state` after restore.
+
+- **D-046 — Card polling is open-scoped and uses `nx` plus a slow idle resync.**
+  Opening the card runs `sp/enter` as a user action; subsequent polls use
+  `sp/poll` with the snapshot's adaptive `nx` (clamped 1–120 s). When `nx = 0`
+  (paused or nothing playing) the card keeps a 60 s resync while open;
+  transient state failures retry in 15 s; auth/premium failures stop automatic
+  polling. Exit (`0x25/0x03` with no button/volume), `connectionLost()` and
+  `watchPaired()` cancel the poll task and invalidate queued work. Buttons are
+  ignored while no card is open. Background freshness still needs physical
+  verification.
+
+## 2026-12-19 — HUA-P1.1 Music card hardening
+
+- **D-047 — The native Music card honors the global service switches.**
+  `PlatformFeature` passes a `ServiceRegistry.isEnabled` closure into
+  `MusicBridge`. `sp` off leaves the card inactive and stops polling/transport;
+  `mv` off ignores volume events and keeps the last snapshot volume. The card is
+  authorized as the phone's own feature, not through watch-app per-app grants;
+  WatchPlayer's router identity + grant path is unchanged.
+
+- **D-048 — Music-card workers are generation- and token-scoped.**
+  `MusicBridge` tags each drain with the card generation and a worker token. A
+  late reply from a closed card may finish but cannot clear a reopened card's
+  worker handle or start its queued commands early.
+
+- **D-049 — Card and WatchPlayer have separate Spotify request lifecycles.**
+  `ServiceContext.client` distinguishes `.watchApp` from `.musicCard`. Card
+  requests never rotate `currentSessionID` or cancel a watch fetch. A watch
+  session change cancels only stale single-client watch work; a card-origin or
+  multi-waiter fetch is allowed to finish and is shared by both clients.
+
+- **D-050 — Resume uses the exact Connect device and one transfer recovery.**
+  `sp` snapshots expose the exact device id (`di`) and the card sends it as `d`.
+  The service's existing `playWithRecovery` therefore runs for a still-listed,
+  controllable paused device. Without an id the card resolves `sp/devices` once
+  and retries. A missing or restricted remembered device fails cleanly rather
+  than moving playback to another device, because card volume is always the
+  iPhone `mv` route.
+
+- **D-051 — Crown absolute-volume events coalesce.**
+  The card keeps one `mv/set` in flight and replaces every pending absolute
+  target with the newest one; intermediate crown values are not replayed.
+  Pending volume is discarded on card exit/disconnect. Relative `mv/step`
+  buttons remain discrete operations.
+
+## 2026-12-19 — HUA Phase 0 reviewer fixes + capability dump
+
+- **D-052 — Live HR reopens itself after a reconnect.**
+  The BLE session and the watch's HR stream die together; on disconnect the
+  link remembers the stream was on, clears the display, and after the next
+  successful pairing re-sends the open command. Manually stopping HR clears
+  the "resume on reconnect" intent, so the user's explicit choice wins.
+
+- **D-053 — WatchSpeaker never dies on a dead route.**
+  BLE loss and an audio `routeChange` (`.oldDeviceUnavailable`, last
+  `.bluetoothHFP` output gone) both end an active ring/play call, release the
+  `AudioSessionOwnership` reservation and deactivate the session. A session is
+  never left "playing" against a watch that is no longer there.
+
+- **D-054 — Long notifications are sliced like any large request.**
+  `sendNotification` sends `sliced: true`; bodies over the BLE write limit
+  travel as `sliceSize` frames and are reassembled by the watch, matching the
+  HiChain/P2P paths. Covered by a reassembly test (`HuaweiProtocolSliceTests`).
+
+- **D-055 — The capability dump is a first-class app action.**
+  `probeCapabilities` is now reachable from the Log tab (button, enabled when
+  paired) and reused by the Mac `HUASIDELOAD_DIAG` path. It reports supported
+  services, per-service **queried / supported / untested** command lists for
+  15 known services, unknown reported services, and extended-capability bits.
+  The output lands in the English log, so the existing Copy/Share buttons
+  export the whole report. This is the gate that decides whether Phase 2
+  builds weather/alarms/Find Phone and later contacts/calendar/camera.
+
+- **D-056 — Phase 2 ships as one batch: Find Phone, Weather, Alarms, Contacts, Calendar.**
+  The capability dump confirmed every target (0x0B, 0x0F, 0x08, 0x03, and calendar P2P
+  bits 171/184), so the five services are built together instead of one at a time. Each is
+  a `WatchFeature` under a `PhoneServices` aggregate; raw protocol access for features goes
+  through four narrow host methods (`sendCommand`, `requestCommand`, `sendP2PCommand`,
+  `uploadFile`) rather than exposing the whole `HuaweiSession`.
+- **D-057 — Weather uses a preset-city picker, not CoreLocation.** Open-Meteo is keyless and
+  needs no location permission if the user picks the city; no usage description, no permission
+  prompt, works with the screen locked. Coordinates are also sent as the coarse GPS/time
+  packet so the watch's sun/moon display stays right.
+- **D-058 — Alarms are app-owned, not a read of Apple's Clock.** iOS has no public API for the
+  stock Clock app, so the app keeps its own ≤ 5-slot list (mirroring the watch's event-alarm
+  slots), seeds a fresh install from the watch via 0x08/0x03, and pushes with 0x08/0x01. The
+  smart alarm (0x08/0x02) is not written back.
+- **D-059 — Calendar syncs over the native P2P module, not a companion watch app.** The watch's
+  stock calendar answers `hw.unitedevice.calendarapp`; the phone pings it (`com.huawei.health`),
+  offers sync (command 1/1) and uploads the JSON event file (type 7) when the watch asks. No
+  new watch app or AGC profile needed.
+- **D-060 — Find My Phone rings the phone itself under *.playback*.** `WatchSpeaker` is for
+  phone audio *through* the watch; Find-device needs the phone's own speaker, so a separate
+  `AVAudioEngine` tone player takes the `.playback` audio session and keeps looping in the
+  background until stopped from the watch, the app, or a disconnect.
+
+- **D-061 — Phone-service features are registered individually, not as one aggregate.**
+  A single feature returning a `VStack` of sections made the Features tab's `List` treat them
+  as one giant row, so one interactive control (a Picker) swallowed the others' taps. Each of
+  the five services is now its own entry in `WatchFeatures.load()` and returns its own
+  `Section` — the correct List structure.
+- **D-062 — Weather auto-locates the phone rather than importing Apple Weather cities.**
+  There is no public API for the cities saved in Apple's Weather app. The iPhone equivalent is
+  device location: CoreLocation "When In Use" once, then Open-Meteo for the real coordinate,
+  reverse-geocoded to the city name — matching the automatic import behavior of Contacts and
+  Calendar. A preset-city menu remains as the no-permission fallback. WeatherKit (the exact
+  Apple data source) is an entitlement-gated follow-up like HealthKit.
+
+- **D-063 — Find-my-phone teardown is phone-driven and never trusts only the watch.**
+  Field testing showed a stuck ring that the watch could not stop and that then blocked the
+  next attempt. The phone now ends every ring (0x0B/0x02 StopRequest so the watch leaves its
+  screen), treats any non-`0x01` value as stop, auto-stops after 60 s, and logs the exact
+  inbound tags so the hardware stop path stays verifiable.
+
+- **D-064 — Never answer a Find-device acknowledgement.** The watch answers our `0x0B/0x02`
+  StopRequest with `0x0B/0x02 [7F=100000]`; build 16 treated that as a new stop and answered,
+  creating an infinite 0.36 s ping-pong (confirmed in the field log). The stop request is sent
+  only when a ring actually ends; inbound acks while silent are ignored. Also: the Fit 4's
+  Find-device *end* signal is `0x0B/0x02`, kept as a stop trigger.
+
+- **D-065 — Find-phone pre-activates the audio session for background wakes.** iOS declines a
+  brand-new playback session started from a background BLE wake, so the ring made no sound when
+  the app was backgrounded. `FindPhoneTone.prepare()` activates `.playback` at launch/pairing and
+  holds it (stop no longer deactivates), making background rings audible. Force-quitting the app
+  remains a hard iOS limit (no relaunch for manual kills).
+- **D-066 — The Fit 4's weather is current-only.** The 0x0F/0x08 forecast frame is rejected with
+  115001 and the capability table lists weather cmd 0x01 only, so the app stops sending forecast
+  on this watch; current conditions drive the weather app.
+
+- **D-067 — A silent find-phone ring must log its audio error, never pretend to ring.** The tone
+  used to swallow every `setActive`/`engine` failure, so a ring that made no sound logged
+  "ringing" and shipped as if working. Build 19 surfaces the exact session error to the Log tab
+  and the feature now tells the truth (`🔇 Ring could not start: audio session busy`) when the
+  tone is not audible, so the next field test proves the cause instead of re-guessing.
+
+- **D-068 — Find-phone re-arms the shared audio session after any other audio.** The pre-activated
+  session is deactivated by iOS the moment another player takes the hardware (build 19 field log:
+  silent ring after Spotify / music-card traffic until a manual in-app ring re-armed it). The tone
+  now observes interruption/route notifications, retries activation on a short ladder, and
+  re-activates on `.ended` (the "any audio played once" case). Applies to the shared session:
+  while the ring holds it, `WatchSpeaker.finish()` and the media-volume probe never call
+  `setActive(false)` and instead ask the ring to re-arm (`FindPhoneAudioHold`). Accepted limit:
+  no guaranteed audible ring while another app is actively playing from deep background (would
+  need Option A, an always-on silent engine loop and its battery cost).
+
+- **D-069 — Find Watch rings the watch over DataSync 0x37/0x01, not 0x0B.** Service 0x0B is
+  watch→phone only; the reverse (phone→watch "find device") is a DataSync config command to the
+  `hw.unitedevice.finddevice` module (id 900100002, action 2 start / 1 stop), gated on expand bits
+  79 + 83 (both set on the Fit 4 / 6.1.0.117). The reply is matched by a new session waiter
+  predicate because the watch floods unrelated unsolicited 0x37/0x01 frames; the ack's package
+  tags come back swapped (the watch is then the source). A vibrating notification (0x02) is the
+  fallback whenever the DataSync path is absent or fails, so the feature never silently does
+  nothing. Build 21.
+
+- **D-070 — The calendar file's first int32 is the sync flag, not the minor version.** Gadgetbridge's
+  proven `HuaweiP2PCalendarService` sends `[int32 syncFlag][≤10-event chunks: int32 len + JSON
+  {major, minor, scheduleList}]` with a cumulative per-chunk minor; a nonzero flag means an
+  incremental sync the watch silently drops when it holds no base. Our old format put the minor
+  counter there (always ≥ 1), so every upload was an "incremental" the watch discarded — upload
+  succeeded, nothing rendered. Build 22 matches Gadgetbridge byte-exactly, honors the watch's
+  `scheduleCount`/`days`, uses its empty-file vs 1/4 decision tree, defaults `calendar_id` to "0",
+  acks P2P ping/data with 0xCF, and requires the ping reply (0xCA/0xCD) to prove the app is present.
+
+- **D-071 — Apple Health write-back: per-minute deltas + start-date dedupe, no markers.** Steps,
+  energy and distance are written as per-minute deltas (the day-totals command is deliberately not
+  written — double counting); heart rate, resting heart rate and SpO2 as minute samples (SpO2 as a
+  fraction). The writer queries each type's existing sample start dates in the window and skips
+  overlaps, so re-syncs and reinstalls never double-write and no persisted markers can go stale.
+  Auto-sync: 1 day after every health pull; enabling the feature backfills 7 days. Sleep (TruSleep)
+  and workouts (0x17) wait for captured traffic from the target watch before being ported.
+
+- **D-072 — The HealthKit gate is the embedded provisioning profile, not `isHealthDataAvailable()`.**
+  `HKHealthStore.isHealthDataAvailable()` is true on any iPhone even when the app is signed without
+  the `com.apple.developer.healthkit` entitlement, and touching authorization/saves in that state
+  aborts the app with an uncatchable Objective-C exception (field crash, build 22). Build 23 parses
+  `embedded.mobileprovision` for the entitlement and short-circuits before any HKHealthStore is
+  constructed (`lazy` store + `featureAvailable` gate); a missing entitlement disables the feature
+  with a named issue instead. HealthKit syncs pull day by day so one bad day never cancels a
+  multi-day backfill.
+
+- **D-073 — The HealthKit gate reads the code signature, not the provisioning profile (supersedes
+  the profile-first wording of D-072).** A profile lists what CAN be granted; signing services may
+  advertise HealthKit there while signing the binary without embedding the entitlement — the kernel
+  enforces the signature, so build 23's profile probe still let the crash through once. Build 24
+  parses the entitlements blob out of the executable's own code signature (Mach-O → LC_CODE_SIGNATURE
+  → SuperBlob slot 5), which is the same source the kernel uses; unsigned/unparseable = not entitled.
+  Also: calendar uploads wait for the session's upload slot (`waitForUploadIdle`) instead of racing
+  pairing-time uploads, and auto health sync only runs in the foreground (consent sheet).
+
+- **D-074 — Calendar ids in the upload JSON must be numeric.** Gadgetbridge sends Android
+  CalendarContract ids (numbers) for `event_id`/`event_uuid`/`calendar_id`; EventKit identifiers
+  are UUID strings, and the watch's calendar app parses those fields as numbers — one bad id makes
+  it reject the whole scheduleList (upload succeeds, schedule renders empty). Build 25 hashes any
+  identifier to a stable positive 31-bit FNV-1a value, keeps `<id>_<begin>` uuids, and fills
+  account_name/account_type from the EventKit source. Numeric ids are stable across syncs so
+  future update/delete operations remain addressable.
+
+- **D-075 — Automatic HealthKit syncs require a verified write on this install.** A signing can
+  carry an entitlement blob that the HealthKit daemon still refuses; the failure mode is an
+  uncatchable exception, so correctness cannot rely on the probe alone. Automatic post-pull syncs
+  therefore run only after a manual write has succeeded (`HuaSideload.healthkit.verified`); the
+  first enable is an explicit action with a warning, and the UI names unsupported signings.
+
+- **D-076 — Calendar event times are epoch milliseconds.** Gadgetbridge's JSON carries Android
+  `Instances.BEGIN/END` values (millis) unchanged; seconds put every event in January 1970 and the
+  watch renders an empty schedule even though the upload acks. Build 26 sends millis and also
+  performs Gadgetbridge's empty-file reset when the watch reports a nonzero minor, so a schedule
+  stored by an older build cannot make the watch ignore the corrected full sync.
+
+- **D-077 — Weather pushes every field the watch's capability bits allow; the forecast frame is
+  not sent.** The visible weather surface is the 0x0F/0x01 current frame: icon, wind (octant +
+  Beaufort), high/low, location, temperature, unit, AQI/PM2.5, observation time, source, UV (expand
+  bit 47) and humidity/wind-speed/feels-like (expand bit 192). Temperatures are signed bytes and
+  icons come from the WMO mapper. 0x0F/0x08 (forecast) stays off — the watch does not advertise it
+  and rejects it (115001).
+
+- **D-078 — Watch→phone files use the 0x2C download protocol; screenshots are a P2P service on top.**
+  The watch announces files with 0x2C/0x07 (filename/type/id/size/packages), the phone acks and
+  downloads hash (0x02) → info (0x03) → blocks (0x04 requests, 0x05 data) → complete (0x06), then
+  dispatches by source package. Ported from Gadgetbridge's HuaweiFileDownloadManager; every hop is
+  logged because the Fit 4 does not advertise 0x2C (the same lesson as 0x37). Screenshots save to
+  Photos (add-only) and the app's Documents/Screenshots folder.
+
+- **D-079 — Heart-rate alerts are a pure evaluator plus local notifications.** Alert once per
+  crossing, re-arm only after returning inside a 5 BPM band, 90 s cooldown, 25–250 BPM valid range.
+  No recording, no upload; settings live in UserDefaults and the UI sits in the Live heart rate
+  section.
+
+- **D-080 — 0x25/0x02 music updates are fire-and-forget.** The watch never acknowledges the music
+  info push (0x25/0x01 and 0x03 are not advertised either yet used by the watch); waiting produced
+  a timeout and an error line on every update. Send-only matches Gadgetbridge's effective behavior.

@@ -49,6 +49,9 @@ final class HuaweiSession {
         let serviceId: UInt8
         let commandId: UInt8
         let continuation: CheckedContinuation<HuaweiPacket, Error>
+        /// Optional predicate so a reply is only consumed when it matches (e.g. DataSync 0x37/0x01,
+        /// where the watch also sends unrelated unsolicited frames that share the service+command).
+        let match: ((HuaweiPacket) -> Bool)?
     }
 
     private(set) var link: LinkInfo?
@@ -132,9 +135,22 @@ final class HuaweiSession {
     // The watch asks for a file by name and type (0x28/0x01)
     var onFileRequest: ((String, Int, HuaweiTLV) -> Void)?
 
+    // The watch is sending a file to the phone (0x2C/0x07 announcement). HuaweiFileDownload acks
+    // and downloads it; the payload is the announcement TLV.
+    var onFileIncoming: ((HuaweiTLV) -> Void)?
+    // A downloaded block (0x2C/0x05 body: [fileId][offset BE32][unknown][data]).
+    var onFileBlock: (([UInt8]) -> Void)?
+
     // Live heartbeats while HeartRateStream is open
     var onHeartBeats: (([HeartRateStream.Beat]) -> Void)?
     private var loggedHeartPacket = false
+
+    // The watch user tapped "Find device" (0x0B/0x01): true = ring the phone, false = stop.
+    var onFindPhone: ((Bool) -> Void)?
+    // The watch explicitly asked the phone to push weather (0x0F/0x04 with result code 0x186AA).
+    var onWeatherCheck: (() -> Void)?
+    // The watch asked for the current alarm list (0x08/0x03 request); reply with the phone's list.
+    var onWatchRequestedAlarms: (() -> Void)?
 
     private let store = WatchStore()
     private let writeFrame: ([UInt8]) -> Void
@@ -206,7 +222,9 @@ final class HuaweiSession {
             }
         }
 
-        let waiterIndex = waiters.firstIndex(where: { $0.serviceId == packet.serviceId && $0.commandId == packet.commandId })
+        let waiterIndex = waiters.firstIndex(where: {
+            $0.serviceId == packet.serviceId && $0.commandId == packet.commandId && ($0.match?(packet) ?? true)
+        })
         if tracing {
             log(.info, UploadTrace.line("in", service: packet.serviceId, command: packet.commandId, tlv: packet.tlv, bodySize: packet.body.count)
                 + (waiterIndex != nil ? L(" -> answer to our request", " -> isteğimize yanıt") : L(" -> sent by the watch", " -> saatin kendi mesajı")))
@@ -226,6 +244,18 @@ final class HuaweiSession {
             let name = tlv.value(0x01).map { String(decoding: $0, as: UTF8.self) } ?? ""
             onFileRequest?(name, tlv.int(0x02) ?? -1, tlv)
             return
+        }
+        // The watch sends a file to the phone (screenshots, health data): 0x2C/0x07 announces it,
+        // then the download manager drives hash/info/blocks; 0x2C/0x05 carries the block data.
+        if isPaired, packet.serviceId == FileDownloadCodec.serviceId {
+            if packet.commandId == FileDownloadCodec.incomingCommand, let tlv = packet.tlv {
+                onFileIncoming?(tlv)
+                return
+            }
+            if packet.commandId == FileDownloadCodec.blockCommand {
+                onFileBlock?(packet.body)
+                return
+            }
         }
         if isPaired, packet.serviceId == FileUpload.serviceId, let tlv = packet.tlv {
             handleUpload(packet.commandId, tlv)
@@ -269,6 +299,41 @@ final class HuaweiSession {
             if packet.commandId == HeartRateStream.dataCommand, let tlv = packet.tlv {
                 onHeartBeats?(HeartRateStream.parse(tlv))
             }
+            return
+        }
+        // Find-device: the watch user tapped "Find device"; ring the phone until stopped. A start is
+        // only TLV 0x01 == 1; a bare packet, any other value (0 / the stop code 2) or an inbound
+        // 0x0B/0x02 all mean stop. Log the exact tags so a hardware stop path is verifiable in the log.
+        if isPaired, packet.serviceId == FindPhoneService.serviceId, packet.commandId == FindPhoneService.watchResponseCommand {
+            let tlv = packet.tlv ?? HuaweiTLV()
+            let start = FindPhoneService.isStart(tlv)
+            let tags = packet.tlv?.description ?? "\(packet.body.count)B"
+            log(.info, L("⌚ Find phone: ", "⌚ Telefonu bul: ") + (start ? L("ring the phone", "telefonu çal") : L("stop", "dur")) + " [\(tags)]")
+            onFindPhone?(start)
+            return
+        }
+        if isPaired, packet.serviceId == FindPhoneService.serviceId, packet.commandId == FindPhoneService.stopCommand {
+            // The watch's 0x0B/0x02 is a stop signal / acknowledgement (7F=100000). Forward it as a
+            // stop, but the feature only replies when a ring actually ended — never echoing an ack.
+            onFindPhone?(false)
+            return
+        }
+        // Weather check (0x0F/0x04): the watch asks whether weather is available. Only the special
+        // result code means "push me weather"; otherwise the phone confirms it is the provider.
+        if isPaired, packet.serviceId == WeatherService.serviceId, packet.commandId == WeatherService.deviceCommand, let tlv = packet.tlv {
+            if tlv.int(0x7F) == WeatherService.askSendCode {
+                log(.info, L("⌚ The watch asked for weather", "⌚ Saat hava durumunu istedi"))
+                onWeatherCheck?()
+            } else {
+                log(.info, L("⌚ Weather check; phone confirmed as provider", "⌚ Hava durumu kontrolü; sağlayıcı olarak onaylandı"))
+                send(WeatherService.serviceId, WeatherService.deviceCommand, WeatherService.deviceReply())
+            }
+            return
+        }
+        // The watch opened its alarm app and asks for the current list (0x08/0x03, an empty request).
+        if isPaired, packet.serviceId == AlarmService.serviceId, packet.commandId == AlarmService.eventListCommand, let tlv = packet.tlv, tlv.value(0x01) != nil {
+            log(.info, L("⌚ The watch asked for the alarm list", "⌚ Saat alarm listesini istedi"))
+            onWatchRequestedAlarms?()
             return
         }
         guard isPaired, packet.serviceId == MusicControl.serviceId, let tlv = packet.tlv else {
@@ -340,7 +405,8 @@ final class HuaweiSession {
     }
 
     func request(_ serviceId: UInt8, _ commandId: UInt8, _ tlv: HuaweiTLV, label: String,
-                 encrypted: Bool = true, sliced: Bool = false, timeout: Double = 10, quiet: Bool = false) async throws -> HuaweiPacket {
+                 encrypted: Bool = true, sliced: Bool = false, timeout: Double = 10, quiet: Bool = false,
+                 match: ((HuaweiPacket) -> Bool)? = nil) async throws -> HuaweiPacket {
         let frames = try frames(serviceId, commandId, tlv, encrypted: encrypted, sliced: sliced)
         lastRequest = String(format: "0x%02X/0x%02X ", serviceId, commandId) + label
         if tracing { log(.info, UploadTrace.line("out", service: serviceId, command: commandId, tlv: tlv, bodySize: 0) + " (\(label))") }
@@ -353,7 +419,7 @@ final class HuaweiSession {
 
         return try await withCheckedThrowingContinuation { continuation in
             let id = UUID()
-            waiters.append(Waiter(id: id, serviceId: serviceId, commandId: commandId, continuation: continuation))
+            waiters.append(Waiter(id: id, serviceId: serviceId, commandId: commandId, continuation: continuation, match: match))
             frames.forEach(writeFrame)
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(timeout))
@@ -959,25 +1025,28 @@ final class HuaweiSession {
         try await request(service, command, tlv, label: label, timeout: 6).tlv
     }
 
+    // DataSync (0x37) config command. The watch also emits unsolicited 0x37/0x01 frames, so the
+    // reply is matched by the supplied predicate, never by service+command alone.
+    func dataSyncConfig(_ tlv: HuaweiTLV, label: String, timeout: Double = 6,
+                        match: @escaping (HuaweiPacket) -> Bool) async throws -> HuaweiPacket {
+        try await request(HuaweiDataSync.serviceId, HuaweiDataSync.configCommand, tlv,
+                          label: label, timeout: timeout, match: match)
+    }
+
     func supportedServices() async throws -> [UInt8] {
         let response = try await request(0x01, SupportedServices.commandId, SupportedServices.request(), label: L("Supported services", "Desteklenen servisler"))
         guard let tlv = response.tlv else { throw HuaweiAuthError.unexpected("SupportedServices TLV") }
         return SupportedServices.supported(tlv)
     }
 
-    // Updates the two lines and the play/pause icon on the watch's music screen
+    // Updates the two lines and the play/pause icon on the watch's music screen. This firmware
+    // never acknowledges 0x25/0x02 (its capability table omits 0x25/0x01 and 0x03 as well, yet the
+    // watch uses both), so like Gadgetbridge's update this is fire-and-forget: waiting produced a
+    // 3 s timeout and an error line on every metadata push.
     func setMusicInfo(artist: String, title: String, playing: Bool, volume: Int = 8, maxVolume: Int = 15) async {
         let tlv = MusicControl.info(artist: artist, title: title, playing: playing,
                                     volume: UInt8(clamping: volume), maxVolume: UInt8(clamping: maxVolume))
-        do {
-            let response = try await request(MusicControl.serviceId, MusicControl.infoCommand, tlv,
-                                             label: L("Music screen", "Müzik ekranı"), timeout: 3, quiet: true)
-            if let code = response.resultCode, code != HuaweiPacket.resultSuccess {
-                log(.error, String(format: L("Music screen not updated, watch code 0x%X", "Müzik ekranı güncellenemedi, saat kodu 0x%X"), code))
-            }
-        } catch {
-            log(.error, L("Music screen: \(error)", "Müzik ekranı: \(error)"))
-        }
+        send(MusicControl.serviceId, MusicControl.infoCommand, tlv)
     }
 
     // Uploads a file to the watch (app: type 6, name "<package>_INSTALL"; music: type 2). The watch drives the flow.
@@ -1000,6 +1069,16 @@ final class HuaweiSession {
                 }
             }
             watchUploadTimeout()
+        }
+    }
+
+    // Waits until no upload is running (the session rejects concurrent uploads with "another
+    // upload is running"), so a scheduled upload — e.g. the calendar file right after pairing —
+    // waits for the pairing-time traffic (notification icons, watch faces) instead of losing the race.
+    func waitForUploadIdle(timeout: Double = 30) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while upload != nil, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(400))
         }
     }
 
@@ -1117,8 +1196,9 @@ final class HuaweiSession {
             return
         }
         // Ping/data started by the watch: acknowledge like HuaweiBaseP2PService.handlePacket
+        // (both acks are 0xCF in Gadgetbridge).
         guard message.kind == P2P.Kind.ping || message.kind == P2P.Kind.data else { return }
-        let code = message.kind == P2P.Kind.ping ? P2P.Code.pingReply : P2P.Code.ok
+        let code = P2P.Code.ok
         send(P2P.serviceId, P2P.commandId, P2P.request(kind: P2P.Kind.ack, sequence: message.sequence,
                                                        source: message.destination, destination: message.source, code: code))
         if message.kind == P2P.Kind.data, let data = message.data {
@@ -1138,8 +1218,9 @@ final class HuaweiSession {
         notificationId &+= 1
         let tlv = WatchNotification.request(id: notificationId, title: title, sender: AppInfo.displayName, text: text, appId: appId)
         do {
+            // Sliced like other large requests: a long body is split into sliceSize frames automatically.
             let response = try await request(WatchNotification.serviceId, WatchNotification.commandId, tlv,
-                                             label: L("Notification", "Bildirim"), timeout: 5)
+                                             label: L("Notification", "Bildirim"), sliced: true, timeout: 5)
             if let code = response.resultCode, code != HuaweiPacket.resultSuccess {
                 throw HuaweiAuthError.watchError(String(format: L("notification result 0x%X", "bildirim sonuç kodu 0x%X"), code))
             }

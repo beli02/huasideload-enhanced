@@ -318,6 +318,12 @@ export default {
         }
     },
 
+    onSwipe(event) {
+        if (event && event.direction === 'right') {
+            this.goBack();
+        }
+    },
+
     goBack() {
         var target = selection.returnUri || 'pages/player/player';
         var that = this;

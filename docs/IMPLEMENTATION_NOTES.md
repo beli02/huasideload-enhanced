@@ -713,6 +713,256 @@ limitation, not repeated failing requests.
   with `volstate` only, and never repeats the PUT.
 - Regression tests: **195 Swift / 24 watch**, all passing.
 
+## HUA-MV-01 — retire synthetic touchUpInside, first foreground downward gate (2026-12-18)
+
+Base/HEAD `28f84fd` with local WatchPlayer 1.0.14 and D-039 edits preserved.
+`mv` keeps its BLE contract (`state`/`step`, `bf`/`rq`/`af`/`rt`/`vo`/`xp`/`en`/`ap`),
+per-app grant, default-off toggle, router one-in-flight mutation, `cid` dedupe and deadline.
+
+- `SystemMediaVolume` retires `setValue`/`sendActions(.touchUpInside)`. It assigns
+  the hidden `MPVolumeView` slider's `value` directly on the main queue, following
+  `yosemiteyss/flutter_volume_controller` iOS `Extensions.swift`. Its audio-session
+  `setActive(true)`/`setCategory` helpers were reviewed and deliberately not
+  used, so Spotify playback and the active route are not interrupted or changed.
+- `MediaVolumeService` gates the first trial to one explicit downward step
+  (`d:-1`) while HuaSideload is foregrounded. Upward, background, repeated and
+  post-failure writes are rejected with `volfail` before the slider is touched;
+  the gate is consumed before writing and never retries automatically.
+- Readback verification requires the same route, movement in the requested
+  direction, and a value within one hardware step (6 percentage points) of the
+  target. Wrong direction, unchanged readback, overshoot and route change fail
+  with `volfail`; every step logs before, target, after and route.
+- Focused tests cover wrong-direction, overshoot (including just outside
+  tolerance), unchanged readback, route change, blocked upward/background/repeat
+  writes, no retry after failure, logging and the existing grant/off/dedupe gates.
+
+**Pending foreground hardware gate:** sign/install the HUA-MV-01 test IPA and
+WatchPlayer 1.0.14; keep `mv` off by default, grant it, foreground HuaSideload,
+tap exactly one `iPhone −` step, and verify one downward audible change near the
+logged target, matching route and readback. Locked BLE and crown come later.
+Rollback IPA: `build/HuaSideload-1.5.3-wp-1.0.13-unsigned.ipa` (mv off).
+
+## HUA-MV-01 follow-up — typed write outcome and bounded slider setup (2026-12-18)
+
+Base/HEAD `28f84fd`; preserved D-039, guarded HuaSideload code, and WatchPlayer 1.0.15.
+Evidence: one valid downward request logged `writeFailed before=65 target=59 after=65`
+because `MPVolumeView` had no slider in the same turn and the provider returned a Bool
+failure; the one-shot gate then blocked the next tap.
+
+- `MediaVolumeSystem.setPercent` now returns a typed `MediaVolumeWriteOutcome`:
+  `assigned`, `missingWindow`, `missingSlider`, `foregroundLost`, `outputChanged`,
+  `startingLevelChanged`, `expired`, or `canceled`. The service logs the exact stop
+  reason with before, target, after and route; user-facing BLE stays `volfail` (or the
+  existing `canceled` sleep path).
+- `SystemMediaVolume` keeps direct main-actor `slider.value` assignment, never
+  synthetic touch events or audio-session activation/category/route changes. If the
+  slider is absent after attach, it awaits exactly one bounded 50 ms main-loop setup
+  turn, re-layouts once, then rechecks window, slider, foreground, output identity,
+  starting level, expiry and cancellation immediately before assignment. The one-shot
+  gate is consumed before writing and there are no automatic retries.
+- Tests: `swift test` **209 tests, 0 failures**; focused zero-assignment coverage for
+  every stop reason (missing window, missing slider, foreground lost, output changed,
+  starting level changed, expired, canceled), one-assignment success, all prior
+  readback/route/gate/grant/dedupe cases. `node watch-apps/watchplayer/tests/watch/run.mjs`
+  **24 passed, 0 failed**.
+- Test IPA: `build/HuaSideload-1.5.3-mv-01-followup-unsigned.ipa` SHA-256
+  `83f4eea5e87daf5c9053a29b261a339b80c09392040258e6259a27c22b549912`, bundling
+  WatchPlayer 1.0.15 (`db67e26dbfb6a4c26b7851a427c846bd762c6bd6ac9c2a711e9e47905974474c`).
+  Rollback with `mv` off: `build/HuaSideload-1.5.3-mv-01-guarded-unsigned.ipa`
+  SHA-256 `9a35a5cc650fa0e2eed99e8926229b8e53c21c5ded6d4d0502893f1f933e8b07`.
+
+**Remaining foreground hardware check:** install the follow-up IPA and WatchPlayer
+1.0.15, keep `mv` off by default, foreground HuaSideload, grant `mv`, tap exactly one
+`iPhone −`, confirm the log reaches assignment/readback and verify one audible downward
+change on the same route near target. Claim audible success only after device
+confirmation; locked BLE and crown remain later.
+
+## HUA-MV-02 — bounded audio-session lease for one foreground step (2026-12-18)
+
+Base/HEAD `28f84fd`; preserved D-039, all guarded/local changes, and WatchPlayer 1.0.15.
+Evidence: the guarded slider assignment ran on the iPhone speaker (50% -> target 44%)
+but readback stayed 50%; foreground and one-shot gates blocked retries.
+
+- `MediaVolumeAudioSessionLease` checks whether another Hua feature owns the shared
+  audio session via the existing `WatchSpeaker.state` (PlatformFeature wiring; non-idle
+  is busy). It snapshots prior category/mode/options, configures `.playback` +
+  `.mixWithOthers` before `setActive(true)`, never uses ducking/route overrides/silent
+  loops/synthetic touches, and on every post-acquire exit deactivates and restores prior
+  configuration. It releases only the lease it acquired and reports activation/cleanup
+  failures with exact stop reasons.
+- `SystemMediaVolume` keeps direct `slider.value` assignment once, rereads the starting
+  level after activation, requires the same output, and rechecks foreground, deadline
+  and cancellation immediately before assignment. One-shot gate, explicit opt-in,
+  per-app grant, readback verification, and no automatic retries are unchanged.
+- Tests: `swift test` **218 tests, 0 failures** (activation/configure/cleanup failures,
+  busy-session ownership, restore/no-deactivate on failed activation, idempotent
+  release, route changes, unchanged/wrong-direction readback, all prior stop reasons
+  and zero/one-assignment paths).
+- Test IPA: `build/HuaSideload-1.5.3-mv-02-unsigned.ipa` SHA-256
+  `cb9fc45e15c33cc7a50bbfdcad86fe9da5bfb3f188fe07fe100e6ead08e960bf` (WatchPlayer
+  1.0.15 `db67e26dbfb6a4c26b7851a427c846bd762c6bd6ac9c2a711e9e47905974474c`).
+  Rollback with `mv` off: `build/HuaSideload-1.5.3-mv-01-followup-unsigned.ipa`
+  SHA-256 `83f4eea5e87daf5c9053a29b261a339b80c09392040258e6259a27c22b549912`.
+
+**Review follow-up:** the iOS provider and Swift tests use the same synchronous lease
+and assignment path. Tests change the window, foreground state, output UID, starting
+level, deadline or cancellation during activation. Each case must skip the assignment,
+deactivate once and restore the prior configuration once.
+
+**Hardware pending:** verify that `mv` starts off. For the trial, turn it on in
+HuaSideload and grant iPhone volume access to WatchPlayer. Play Spotify through the
+iPhone speaker, keep HuaSideload in the foreground, open WatchPlayer's volume page,
+and tap **Lower iPhone volume** once. Pass only if the drop is audible and near
+the logged target, readback agrees, and playback continues through the iPhone speaker.
+Turn `mv` off after the trial. Before installing the mv-01-followup rollback IPA,
+turn `mv` off and verify the switch is still off after launch. The setting persists
+when the install retains app data.
+
+## HUA-MV-03 — detached writer and one write per explicit tap (2026-12-18)
+
+Base/HEAD `28f84fd`; preserved D-039, all guarded/local changes, and signed
+WatchPlayer 1.0.15 (`db67e26dbfb6a4c26b7851a427c846bd762c6bd6ac9c2a711e9e47905974474c`).
+
+- `SystemMediaVolume` now owns one off-screen `MPVolumeView` on the main actor and
+  no longer requires foreground state or a window. It inserts the retained view into
+  a window when available, otherwise keeps it detached, awaits exactly one next
+  main-queue turn, then rechecks slider presence, starting level, output identity,
+  deadline and cancellation immediately before the single direct `slider.value`
+  assignment. No synthetic touches, ducking, route overrides or automatic retries.
+- The exclusive audio-session lease remains held through the bounded verification
+  delay and readback, then releases and restores prior configuration on every exit,
+  including missing slider, guard failure, cancellation and cleanup failure.
+- `MediaVolumeService` removes the one-attempt latch and foreground/upward blocks.
+  Every explicit granted, deduplicated `mv/step` tap gets one write (or an endpoint
+  no-change failure) with no automatic retry. `mv` stays default-off with per-app
+  grant and router `cid` dedupe unchanged; Spotify, seek, crown and watch layout are
+  untouched.
+- Tests: `swift test` **220 tests, 0 failures**, adding consecutive explicit taps,
+  duplicate-`cid` coverage, endpoint no-write, failed tap not latching a later tap,
+  missing-slider cleanup, and lease-held bounded verification/restore. Cleanup
+  failure reports `cleanupFailed` and restores prior state while a later explicit
+  tap writes once.
+- Test IPA: `build/HuaSideload-1.5.3-mv-03-unsigned.ipa` SHA-256
+  `0ebbcf5e92a60af2c76a93a59b59567ffa4ed3fa9ec4a2d7ec6762af34991cfe`, bundling
+  signed WatchPlayer 1.0.15. Rollback with `mv` off:
+  `build/HuaSideload-1.5.3-mv-02-unsigned.ipa` SHA-256
+  `cb9fc45e15c33cc7a50bbfdcad86fe9da5bfb3f188fe07fe100e6ead08e960bf`
+  (also retained `mv-02-followup` SHA-256 `c6d10addb13916197e1be9793055a2a774e929dadb7e41c5c49ee698d81d1c94`).
+
+**Device acceptance pending (report separately):**
+1. HuaSideload open: three separate taps each audibly lower Spotify on the iPhone
+   speaker, with matching readback and uninterrupted playback.
+2. iPhone locked long enough for HuaSideload to suspend: repeat the same three-tap
+   check and report this result separately.
+
+### HUA-MV-03 review follow-up
+
+- The retained volume view stays detached for every write.
+- Media volume, WatchSpeaker and audio diagnostics share one main-actor audio
+  session reservation. The volume lease holds it through deactivation and
+  restoration, including when a second request arrives from another granted app.
+- The provider samples the output with the lease held and again after cleanup.
+  The service verifies both readings and reports the final volume and route.
+- Swift tests passed (222) and WatchPlayer tests passed (24). The unsigned
+  Release archive produced `build/HuaSideload-1.5.3-mv-03-followup-unsigned.ipa`,
+  SHA-256 `8e5327bbd7d13e679ec1903ac2b58b782657f262fb99d15871bf94fdd24cc404`.
+- Reuse the installed signed WatchPlayer 1.0.15. Run both three-tap hardware checks
+  above against the follow-up IPA. For rollback, turn `mv` off before installing
+  the mv-02 IPA over the existing app and verify the switch is off after launch.
+
+### HUA-MV-04 — read the starting volume after activation
+
+The device log shows six verified drops on the iPhone speaker, from 30% to 0%.
+The last write started at 5% and targeted 0%. Every later request reported 0%
+before activation, so the endpoint check returned without opening the audio
+session. The user confirmed that physical volume-up was pressed after reaching
+0% and before those requests, so the inactive session was exposing a stale 0%.
+
+The provider now acquires the session, lets the main queue advance, samples the
+starting level while active, and computes the target from that reading. It then
+rechecks route, starting level, deadline and cancellation immediately before the
+single slider assignment. A true endpoint reports `No change` (`atLimit`) with
+no write instead of failing.
+
+The active-session readback is authoritative for success and the watch response.
+The post-release read can also be stale while the phone is locked, so it is
+logged only as a diagnostic (`post-restore diagnostic ...`) and never rejects a
+verified active write. The service still verifies the active readback while the
+audio-session lease is held and restores prior configuration on every exit.
+
+Verification: `swift test` **225 tests, 0 failures**, including active refresh
+from stale 0/5 to 30, consecutive stale-zero recovery, upward recovery, true
+endpoint no-write, duplicate `cid`, ownership and cleanup. WatchPlayer SDK tests
+**24 passed, 0 failed**.
+
+- Test IPA: `build/HuaSideload-1.5.3-mv-04-unsigned.ipa` SHA-256
+  `d6c82e8e68ec884b79b3d4eb4b231810eb4a45556117ec0b5f63d4e8b6218101`, bundling
+  signed WatchPlayer 1.0.15
+  (`db67e26dbfb6a4c26b7851a427c846bd762c6bd6ac9c2a711e9e47905974474c`).
+- Immediate rollback: `build/HuaSideload-1.5.3-mv-03-followup-unsigned.ipa`
+  SHA-256 `8e5327bbd7d13e679ec1903ac2b58b782657f262fb99d15871bf94fdd24cc404`.
+  Older `mv-02` rollback remains at `build/HuaSideload-1.5.3-mv-02-unsigned.ipa`
+  SHA-256 `cb9fc45e15c33cc7a50bbfdcad86fe9da5bfb3f188fe07fe100e6ead08e960bf`.
+
+For device acceptance, start Spotify on the iPhone speaker, physically raise
+media volume, lock the phone, and tap **Lower iPhone volume** once. Repeat after
+reaching 0% and raising volume again. Run the open-phone and locked-phone
+three-tap checks separately.
+
+### HUA-MV-05 — recover stale zero from MPVolumeView/system notification; watch up button
+
+Device follow-up: even after MV-04's active-session read, the reported level stayed
+at 0 after physical volume-up. This matches the iOS 18+ behavior where
+`AVAudioSession.outputVolume` remains stale after background/locked changes and
+subsequent `setActive(true)`.
+
+- `SystemMediaVolume` now resolves the current level from the retained
+  `MPVolumeView` slider, the system volume-change notification
+  (`AVSystemController_SystemVolumeDidChangeNotification`), and `outputVolume`
+  as fallback. A stale zero can be recovered from the slider or notification.
+- Each step logs `probe before[...] after[...]` with session/slider/notified/chosen
+  values so the next device log shows exactly which source supplied the level.
+- WatchPlayer 1.0.16 adds **+ iPhone** beside **− iPhone**; both send one explicit
+  `mv/step` with `d: 1` or `d: -1`. Watch tests cover both directions and the busy
+  guard.
+
+Verification: `swift test` **226 tests, 0 failures**; WatchPlayer SDK tests **24
+passed, 0 failed**. Signed WatchPlayer 1.0.16 SHA-256
+`9d436e1e3c5c315a015af28ed9730e75e0b97631117fc3eafbb7ff408dcb5314`.
+
+- Test IPA: `build/HuaSideload-1.5.3-mv-05-unsigned.ipa` SHA-256
+  `779e71ade178dcbb59ba4567f9fc6dfb5361b19c6ec61735ded891f76304f645`, bundling
+  WatchPlayer 1.0.16 (`9d436e1e...`).
+- Rollback: `build/HuaSideload-1.5.3-mv-04-unsigned.ipa` SHA-256
+  `d6c82e8e68ec884b79b3d4eb4b231810eb4a45556117ec0b5f63d4e8b6218101` (old
+  WatchPlayer 1.0.15 remains at `/Users/kserdi/Documents/HuaweiWatchSideloading/WatchPlayer-1.0.15.bin`).
+
+**Hardware pending:** install WatchPlayer 1.0.16 and mv-05, lower to 0, raise the
+iPhone volume physically while locked, then tap **− iPhone** (and **+ iPhone**).
+The log should show a nonzero `probe` chosen value and a real step.
+
+### HUA-MV-06 — watch crown volume, inline player slider, swipe back
+
+- `mv` adds a per-app **`set`** mutation with absolute 0–100 target, using the
+  same active-session read, single write, readback verification, lease cleanup,
+  default-off/grant and router `cid` dedupe as `step`.
+- WatchPlayer 1.0.17 adds an inline **iPhone volume slider** on Now Playing with
+  crown focus, `+`/`−` page controls remain, and the Volume page stays available.
+  The slider sends debounced `mv/set`; tapping Seek transfers crown focus and
+  tapping the volume slider returns it. Player topbar Volume/Refresh buttons and
+  the volume back button are larger.
+- All pages bind right-swipe (`onswipe="onSwipe"`): subpages go back; the main
+  player terminates the app via `@system.app`.
+- Tests: `swift test` **228 tests, 0 failures**; WatchPlayer SDK tests **25 passed,
+  0 failed**.
+- Signed WatchPlayer 1.0.17 SHA-256
+  `53167f6d775e0099c38004f06cae10795377a0f0ba6245e4fd54e9613d2d2443`.
+- Test IPA: `build/HuaSideload-1.5.3-mv-06-unsigned.ipa` SHA-256
+  `2d7cad09b1eddef9b622fe6e060c43f41f498bb5fecef328234c7b3d768860cf`.
+- Rollback: `build/HuaSideload-1.5.3-mv-05-unsigned.ipa` SHA-256
+  `779e71ade178dcbb59ba4567f9fc6dfb5361b19c6ec61735ded891f76304f645` with
+  WatchPlayer 1.0.16 (`9d436e1e...`).
+
 ## Checkpoint 1 — discovery and baseline
 
 ### Repository
@@ -1396,3 +1646,794 @@ the updated C6 signed HuaSideload IPA and the signed **WatchPlayer 1.0.3** bin:
 | 2026-12-16 | C6 | Communication unlocked and locked iPhone | Pass (physical) |
 | 2026-12-16 | C6 | App permissions shows `com.vesstra.watchplayer` Verified certificate | Pass (physical) |
 | — | C6 | Real Fit 4 fingerprint TLV population/format, two-app physical routing, background reconnect/BT toggle, force-quit recovery, heap stress | Unverified on hardware (deferred/not required for C6 code completion) |
+
+## HUA Phase 1 — native Music card bridge (2026-12-19)
+
+Base HEAD `28f84fd` with the existing uncommitted Phase 0 audio-session work
+preserved. No watch-app changes and no new signing/entitlement requirements.
+
+**Implemented:**
+- `HuaSideload/Services/Spotify/MusicBridge.swift` (new, pure Foundation,
+  included in `Package.swift`): parses `sp/state` snapshots; maps watch
+  `0x25/0x03` buttons (1 play, 2 pause, 3 previous, 4 next, 5 volume up,
+  6 volume down) and absolute volume (tag `0x02`); serializes operations;
+  schedules the next `sp` poll from the snapshot's adaptive `nx`.
+- `PlatformFeature` now owns the built-in Music card (`ownsMusicScreen = true`)
+  and forwards `musicScreenOpened`, `musicButton(_:volume:)`, `watchPaired` and
+  `connectionLost` to the bridge.
+- The bridge reuses the **same** `SpotifyService` (`sp`) and `MediaVolumeService`
+  (`mv`) instances registered in `ServiceRegistry`; no second auth/session stack.
+- Transport (`play`/`pause`/`prev`/`next`) goes to `sp`.
+  Volume (buttons and absolute) goes to `mv/step` / `mv/set`, never `sp/vol`.
+  Verified `mv` active-session readback (`vo`) is published directly; no
+  post-restore `mv/state` re-read that could be stale on a locked phone.
+- Card open runs `sp/enter` (user-action refresh) then pushes artist/title,
+  play state and volume through `host.showOnMusicScreen` → `0x25/0x02`.
+  Polls run `sp/poll`; when `nx = 0` (paused/nothing playing) the card keeps a
+  60 s idle resync while open; transient failures retry in 15 s; auth failures
+  stop automatic polling. Card exit (`0x25/0x03` with no button/volume, e.g.
+  raw 100), `connectionLost()` and `watchPaired()` cancel polling and clear
+  in-flight work. Buttons are ignored while no card is open.
+- `WatchLink.showOnMusicScreen` rounds percent → 0…15 watch steps instead of
+  truncating, so mv 50% shows step 8 (was 7).
+- `Package.swift` includes `MusicBridge.swift`.
+
+**Automated verification:**
+- `swift test`: **245 tests, 0 failures** (17 new in `MusicBridgeTests`,
+  including an end-to-end test driving the real `SpotifyService` through a mock
+  HTTP transport: open → metadata, pause/play/prev/next → correct Spotify
+  endpoints, volume-up → `mv/step`, zero `/me/player/volume` requests).
+- XcodeGen regenerated `HuaSideload.xcodeproj`; `xcodebuild -project
+  HuaSideload.xcodeproj -scheme HuaSideload -configuration Debug -destination
+  'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`:
+  **BUILD SUCCEEDED**.
+
+**Unsigned IPA (for Signulous) — built 2026-12-19:**
+- `build/HuaSideload-1.5.3-phase1-music-unsigned.ipa` (~2.8 MB)
+- SHA-256: `5745f0ec616abbd1b929e179d43454718c1cd72829cc6b197d43f1ecf892a0d1`
+- Archive: `build/HuaSideload-phase1-music.xcarchive` (**ARCHIVE SUCCEEDED**);
+  isolated derived data in `build/phase1-music-derived`; archive log
+  `build/phase1-music-archive.log` (no warnings in changed files).
+- Layout: `Payload/HuaSideload.app` with 11 entries (app binary, Info.plist
+  `1.5.3` / build `14` / `com.example.huasideload`, PkgInfo, assets, icons,
+  bundled `.hwt` faces, `WatchPlayer.bin`). `UIBackgroundModes =
+  [bluetooth-central, audio, voip]` and the Spotify URL scheme preserved;
+  `codesign`: not signed at all; no embedded provisioning/profile/signing
+  directory/secrets. arm64. The new bridge log strings are present in the
+  binary.
+- Rollback IPA: `build/HuaSideload-1.5.3-mv-06-unsigned.ipa`
+  SHA-256 `2d7cad09b1eddef9b622fe6e060c43f41f498bb5fecef328234c7b3d768860cf`.
+
+**Install:** upload `HuaSideload-1.5.3-phase1-music-unsigned.ipa` to Signulous,
+sign with the same identity as the installed HuaSideload, and install over the
+existing app. No watch app or `.bin` change is required for Phase 1.
+
+**Device acceptance pending (physical Fit 4 + iPhone):**
+1. Spotify playing on the iPhone speaker; open the watch's built-in Music card
+   → real title/artist and play/pause icon appear (`0x25/0x01` then `0x25/0x02`).
+2. Card pause/play, previous, next → Spotify reacts; title/artist/icon update;
+   normal playback is uninterrupted.
+3. Card volume down/up and absolute volume → iPhone media volume changes
+   audibly; card volume updates; no `sp/vol` (`NO_VOLUME`) attempt; no conflict
+   with `WatchSpeaker`/audio session ownership.
+4. Background/locked metadata freshness: start playback from the phone while
+   the card is paused (slow resync), let a track end while HuaSideload is
+   backgrounded, and confirm the card updates without reopening.
+5. Leave/exit the Music card and confirm no further `sp/poll` requests occur.
+
+## HUA-P1.1 — Music card fix release (2026-12-19)
+
+Scope: iPhone-only hardening on top of Phase 1. WatchPlayer 1.0.17, its `.bin`
+and all watch-side code are unchanged.
+
+**Implemented:**
+- **Service switches.** `MusicBridge` now receives `isServiceEnabled` from the
+  `ServiceRegistry`. `sp` off → the card does not activate, poll or send
+  transport commands. `mv` off → volume events are ignored (the card keeps its
+  snapshot/last volume) and the log explains why. WatchPlayer keeps the router's
+  verified-identity + per-app grant path; the native card is authorized by its
+  owning feature and the global switches.
+- **Queue generation safety.** Workers carry a generation + token. A late reply
+  from a closed card can no longer clear the reopened card's worker handle and
+  start queued work early.
+- **Spotify client isolation.** `ServiceContext.client` (`.watchApp` /
+  `.musicCard`) lets the card share auth/caches/single-flight reads without
+  rotating `currentSessionID` or cancelling a watch fetch; a new watch session
+  also leaves a card-origin or multi-waiter fetch running.
+- **Idle resume.** `sp` snapshots now carry the exact Connect device id (`di`),
+  and transport commands send it as `d`. A paused/idle Play goes through the
+  existing one-transfer recovery (`playWithRecovery`). If no id was known, the
+  bridge resolves `sp/devices` once and retries Play. If the remembered device
+  is missing or restricted, resume fails cleanly instead of silently moving
+  playback to another device (card volume always targets the iPhone `mv` route).
+- **Crown volume coalescing.** Absolute `mv/set` targets now keep one write in
+  flight plus only the latest pending target; intermediate crown values are
+  dropped. Pending volume is cleared on card exit/disconnect.
+- `WatchLink.showOnMusicScreen` keeps the percent → 0…15 rounding from Phase 1.
+
+**Automated verification:**
+- `swift test`: **252 tests, 0 failures** (24 MusicBridge tests; new coverage
+  for disabled `sp`/`mv`, close/reopen with a late reply, alternating
+  card/WatchPlayer clients, idle resume with a listed and a missing/restricted
+  device, and a 12-step crown burst ending at the last target).
+- iOS Simulator Debug build: **BUILD SUCCEEDED**.
+
+**Unsigned IPA — built 2026-12-19:**
+- `build/HuaSideload-1.5.3-p11-music-card-unsigned.ipa` (~2.8 MB)
+- SHA-256: `a3559da606189cd77dcabd00ee799cfbe38c270f3f6fcf2bbf4e9428d9646eb2`
+- Archive: `build/HuaSideload-p11-music-card.xcarchive`
+  (**ARCHIVE SUCCEEDED**); isolated derived data `build/p11-music-derived`;
+  log `build/p11-music-archive.log`; no warnings in changed files.
+- Layout/Info.plist unchanged from Phase 1: `Payload/HuaSideload.app`,
+  `1.5.3` (14), `com.example.huasideload`, background modes
+  `[bluetooth-central, audio, voip]`, bundled WatchPlayer 1.0.17, unsigned with
+  no embedded profile.
+- Rollbacks: Phase 1 IPA
+  `build/HuaSideload-1.5.3-phase1-music-unsigned.ipa`
+  SHA-256 `5745f0ec616abbd1b929e179d43454718c1cd72829cc6b197d43f1ecf892a0d1`;
+  prior stable `build/HuaSideload-1.5.3-mv-06-unsigned.ipa`
+  SHA-256 `2d7cad09b1eddef9b622fe6e060c43f41f498bb5fecef328234c7b3d768860cf`.
+
+**Install:** upload `HuaSideload-1.5.3-p11-music-card-unsigned.ipa` to Signulous
+and install over the existing app. **Companion services → Spotify and iPhone
+volume must both be ON**; the card intentionally ignores transport with `sp`
+off and volume with `mv` off. No watch `.bin` update is needed.
+
+**Device acceptance pending:**
+1. Pause Spotify on the card, wait a couple of minutes, press play → playback
+   resumes on the iPhone without reopening the card (transfer recovery in log).
+2. Repeat with the iPhone locked after a long pause.
+3. Turn the crown quickly → volume settles at the final level instead of
+   replaying intermediate levels; no audio-session conflict with WatchSpeaker.
+4. `sp` off → Music card sends no Spotify requests; `mv` off → volume buttons are
+   ignored and the log says the iPhone volume service is off.
+5. After using the card, open WatchPlayer → it still reads/controls normally
+   (alternating clients).
+
+## HUA Phase 0 — reviewer fixes + capability dump (2026-12-19)
+
+Scope: iPhone-only Phase 0 items (the Apple-reviewer batch plus the planning
+dump). WatchPlayer 1.0.17, its `.bin` and all watch-side code are unchanged;
+same signed WatchPlayer bundled.
+
+**Implemented:**
+- **Live HR survives reconnect.** When the BLE link drops while HR is
+  streaming, `resetConnectionState` now remembers `resumeHeartRateAfterReconnect`,
+  clears the live display and `heartStreaming`; after the next successful
+  pairing the stream is re-opened automatically (`setHeartStreaming(true)`).
+  Stopping HR by hand clears the "resume after reconnect" intent.
+- **WatchSpeaker tears down on BLE loss + route loss.** BLE disconnect now
+  calls `WatchSpeaker.connectionLost()`: any active ring/play call is ended,
+  the audio reservation is released and the audio session deactivated. While
+  playing, an `AVAudioSession.routeChange` with reason `.oldDeviceUnavailable`
+  that loses the last `.bluetoothHFP` output (watch gone) also tears the
+  session down instead of leaving a dead route open.
+- **Long notifications slice.** `sendNotification` now passes `sliced: true`,
+  so a body larger than the BLE write limit is split into `sliceSize` frames
+  and reassembled by the watch, like every other large request.
+- **Capability dump, exposed in the app (finishing touch).** The Log tab has a
+  **Capability dump** button (enabled when paired) that runs `probeCapabilities`:
+  - reported services via `0x01/0x02` (`supportedServices`);
+  - per-service command support via `0x01/0x03` over 15 probed services/features
+    (DeviceConfig, Notifications, Contacts, HealthData, Alarms, FindPhone,
+    Weather, GPS, HeartRateStream, Music, WatchFace, FileUpload, Apps, P2P,
+    DialType), each line showing **queried / supported / untested**;
+  - services the watch reports but we did not probe (custom/unknown);
+  - extended-capability bits via `0x01/0x37` plus the three feature probes
+    (music storage, extended music info, connection status).
+  The dump writes into the existing English log, so **Copy** and **Share** in
+  the Log header export the whole report for issue/planning. The Mac
+  `HUASIDELOAD_DIAG=1` path reuses the same probe after the audio-route block.
+
+**Automated verification:**
+- `swift test`: **254 tests, 0 failures** (new `HuaweiProtocolSliceTests`:
+  a ~2.5 KB notification body slices to frames ≤ 200 bytes and reassembles
+  exactly through `HuaweiPacketParser`; a short body stays one unsliced frame).
+- iOS Simulator Debug build: **BUILD SUCCEEDED** (no new warnings).
+
+**Unsigned IPA — built 2026-12-19:**
+- `build/HuaSideload-1.5.3-phase0-unsigned.ipa` (~2.8 MB)
+- SHA-256: `8509f583dafdc82a3906e71253b86386c176a9ac9737e5178f2c20b366dc8e6d`
+- Archive: `build/HuaSideload-p0.xcarchive` (**ARCHIVE SUCCEEDED**); isolated
+  derived data `build/p0-derived`; log `build/p0-archive.log`; no warnings in
+  changed files.
+- Lay out/Info.plist unchanged: `Payload/HuaSideload.app`, `1.5.3` (14),
+  `com.example.huasideload`, background modes `[bluetooth-central, audio, voip]`,
+  bundled WatchPlayer 1.0.17 identical to Phase 1/P1.1
+  (`53167f6d…2443`), unsigned with no embedded profile.
+- Rollbacks: P1.1 `build/HuaSideload-1.5.3-p11-music-card-unsigned.ipa`
+  SHA-256 `a3559da606189cd77dcabd00ee799cfbe38c270f3f6fcf2bbf4e9428d9646eb2`;
+  Phase 1 `5745f0ec616abbd1b929e179d43454718c1cd72829cc6b197d43f1ecf892a0d1`;
+  prior stable `build/HuaSideload-1.5.3-mv-06-unsigned.ipa` `2d7cad09…`.
+
+**Install:** upload `HuaSideload-1.5.3-phase0-unsigned.ipa` to Signulous and
+install over the existing app. No watch `.bin` update is required.
+
+**Device acceptance pending:**
+1. Start live HR, kill the BLE link (watch out of range / BT toggle) and let
+   it reconnect → HR display resumes automatically without touching the button.
+2. Play phone audio on the watch speaker, then break the connection → the
+   speaker stops, the call ends, no stuck "playing"/dead audio route; repeat
+   ring/play after reconnect.
+3. Send a **long** notification (hundreds of UTF-8 chars) → it arrives whole on
+   the watch, sliced into multiple frames, not truncated.
+4. Log tab → **Capability dump** → copy/share the report; it names which of
+   weather (`0x0F`), alarms (`0x08`), Find Phone (`0x0B`), contacts (`0x03`)
+   and the camera commands the Fit 4 actually answers, so Phase 2 starts with
+   the confirmed feature.
+5. After using Listen/dump/card, open WatchPlayer → it still controls Spotify
+   normally.
+
+## HUA Phase 2 — iPhone → Watch services (2026-12-20)
+
+Scope: make the Fit 4's stock apps come alive from iPhone data — Find My Phone
+(0x0B), Weather (0x0F), Alarms (0x08), Contacts (0x03) and Calendar (P2P module +
+file upload). All were confirmed supported by the Phase 0 capability dump. The
+Stock-Clock/Apple-Health equivalents are unwired on purpose: iOS exposes no API for
+the system Clock app, and HealthKit write-back stays entitlement-gated (row 10).
+
+**Implemented:**
+- **Protocol layer — `HuaSideload/HuaweiPhoneServices.swift`** (pure Foundation,
+  unit-tested; 1:1 Gadgetbridge layouts):
+  - `FindPhoneService` 0x0B (watch start/stop TLV, stop request);
+  - `WeatherService` 0x0F (start/unit/support/extended/sun-moon/current/forecast
+    requests, support-bitmap parsing, the OWM→watch icon map, device reply);
+  - `AlarmService` 0x08 (event-alarm TLV, write request, list response + parse);
+  - `ContactsService` 0x03 (count request, max-count parse, set request with
+    1-based slots and the label/number nesting);
+  - `GpsAndTimeService` 0x18 (current-GPS request with big-endian doubles);
+  - `CalendarP2P` (module `hw.unitedevice.calendarapp`, command frames, the
+    `[int32 minor][int32 len][JSON]` calendar file, event/deleted JSON, command parsing);
+  - `OpenMeteo` models + WMO→icon map.
+- **Session inbound dispatch — `HuaSideload/HuaweiSession.swift`:** watch-initiated
+  `0x0B/0x01` (ring/stop) → `onFindPhone`; `0x0F/0x04` weather check (auto-replying
+  with the device confirmation, or firing `onWeatherCheck` on the 0x186AA "send me
+  weather" code); `0x08/0x03` alarm-list ask → `onWatchRequestedAlarms`.
+- **Feature floor — `HuaSideload/WatchFeature.swift` + `WatchLink.swift`:** the host
+  now exposes `sendCommand`, `requestCommand`, `sendP2PCommand` (ping + data frame on
+  the module, like Gadgetbridge `HuaweiBaseP2PService`) and `uploadFile`; the
+  `WatchFeature` protocol gained `findPhoneRequested`, `weatherRequested`,
+  `watchRequestedAlarms` and `handleP2PData`. New `PhoneServices` aggregate feature
+  loads all five sections on the Features tab.
+- **Find My Phone — `FindMyPhoneFeature.swift`:** rings the *phone* with a loud,
+  looping synthesized two-tone alarm (`AVAudioEngine`, `.playback` category so it
+  keeps ringing in the background) until the watch stops it, the in-app Stop is
+  pressed (which also sends 0x0B/0x02), or the link drops. Manual "Test ring" button.
+- **Weather — `WeatherFeature.swift`:** keyless Open-Meteo fetch for a chosen city
+  (9 presets with tz, no location permission needed), then the full Gadgetbridge
+  push chain (start → unit → support → extended → sun/moon → current → GPS+time →
+  forecast), re-reading the support bitmaps from the replies. Auto-pushes on connect
+  and on a watch weather check; refresh button.
+- **Alarms — `AlarmsFeature.swift`:** the app owns the list (≤ 5 slots, persisted in
+  UserDefaults; iOS has no Clock-app API). Edits in-app (enable, time, label, repeat
+  days), pushed with 0x08/0x01; a fresh install is seeded from the watch via
+  0x08/0x03; answers the watch's alarm-app ask with the current list.
+- **Contacts — `ContactsFeature.swift`:** asks iOS Contacts access, reads name +
+  first phone, asks the watch's slot count (0x03/0x02) and sets them (0x03/0x01).
+  Auto-pushes on connect once granted; toggle + push button.
+- **Calendar — `CalendarFeature.swift`:** asks full EventKit access, reads upcoming
+  events (14 days, ≤ 80), pings the calendar app and offers sync (command 1/1);
+  when the watch answers with its state (command 1), uploads the JSON calendar file
+  (type 7, addressed `in.huawei.calendar` / `SystemApp`). On iOS 17+ uses
+  `requestFullAccessToEvents` (hence `NSFullCalendarUsageDescription`).
+- **Permissions — `project.yml`:** `NSContactsUsageDescription`,
+  `NSFullCalendarUsageDescription`, `NSCalendarsUsageDescription` added to the
+  generated Info.plist.
+- **Tests — `HuaweiPhoneServicesTests.swift`** (15 new): find-phone start/stop,
+  weather bitmap/icon map/current/forecast TLVs + unit/device replies, alarm
+  write/parse round-trip + disable-all-on-empty, contacts set/count + empty slots,
+  GPS doubles + backdate, calendar command frame/file header/JSON/truncate/parse.
+
+**Automated verification:**
+- `swift test`: **272 tests, 0 failures** (+15 `HuaweiPhoneServicesTests`).
+- iOS Simulator Debug build: **BUILD SUCCEEDED**.
+- iPhone Release archive (`build/HuaSideload-p2.xcarchive`, p2-derived): **ARCHIVE
+  SUCCEEDED**, no warnings in changed files.
+
+**Unsigned IPA — built 2026-12-20:**
+- `build/HuaSideload-1.5.3-phase2-unsigned.ipa` (~3.0 MB), SHA-256
+  `9f97c759276424dcf55b30de3ddf147dc50d61dc845ce742e6dffd4d9bb70633`; also at repo
+  root `HuaSideload-1.5.3-phase2-unsigned.ipa`.
+- Lay out/Info.plist: `Payload/HuaSideload.app`, `1.5.3` (14),
+  `com.example.huasideload`, background modes `[bluetooth-central, audio, voip]`,
+  the three new usage descriptions, bundled WatchPlayer 1.0.17 identical to
+  Phase 0/P1.1 (`53167f6d…2443`), unsigned with no embedded profile.
+- Rollbacks: Phase 0 `build/HuaSideload-1.5.3-phase0-unsigned.ipa`
+  `8509f583…e8e6d`; P1.1 `…p11-music-card…` `a3559da6…6eb2`.
+
+**Install:** upload `HuaSideload-1.5.3-phase2-unsigned.ipa` to Signulous and
+install over the existing app. No watch `.bin` update required. On first run the
+app asks for Contacts and Calendar access only when those features are used.
+
+**Device acceptance pending (order matters):**
+1. **Find My Phone (0x0B):** open the watch's Tools → Find device, tap it → the
+   phone rings loudly; stop from the watch → ringing stops; stop from the app →
+   watch leaves its find screen; repeat with the phone screen locked (background).
+2. **Weather (0x0F):** connect (or see the Features tab → Weather → Refresh) → the
+   watch's Weather app shows today's temp/high/low/icon and the forecast strip;
+   change the city in the app and refresh → the watch updates.
+3. **Alarms (0x08):** add/enable an alarm in the app → it appears on the watch's
+   alarm app at the right time with the repeat days; disable all → the watch's
+   alarms clear; on first run the app seeds from whatever was already on the watch.
+4. **Contacts (0x03):** enable sync + allow access → the watch's Contacts app (and
+   incoming-call screen) shows your first ~15 contacts with names and numbers.
+5. **Calendar (P2P):** enable + allow access → Features tab → Calendar → Sync now →
+   upcoming events appear in the watch's calendar app; add an event on the phone and
+   Sync again → it shows.
+6. Regression: Music card, HR stream, notifications and the WatchPlayer → still fine
+   after the watch apps are updated.
+
+### Phase 2 fix build (2026-12-20) — Features-tab layout + automatic weather location
+
+- **Bug fixed: the Features tab's section layout.** The five services were previously
+  registered as one aggregate feature returning a `VStack` of five `Section`s, so SwiftUI's
+  `List` collapsed them into a single oversized row and the Weather city Picker's hit area
+  covered the other features' buttons/rows (tapping "Allow access" opened the city list).
+  Each feature is now registered **individually** in `WatchFeatures.load()` so every one gets
+  its own real List section — the picker no longer overlaps any other control.
+- **Weather follows the iPhone automatically.** The Weather section now has a **Use my iPhone
+  location** toggle (default on): one `NSLocationWhenInUseUsageDescription` prompt, then
+  conditions for the device's real coordinates, reverse-geocoded to the place name, pushed on
+  connect/first fix/refresh. The preset-city picker (`.menu` style) stays as a manual override
+  when location is off or denied. Apple exposes no API for the cities saved in its Weather app;
+  WeatherKit (the exact Apple source) remains an entitlement-gated track like HealthKit.
+- Rebuilt unsigned IPA (new hash, build **15**):
+  `build/HuaSideload-1.5.3-phase2-unsigned.ipa` / repo root, SHA-256
+  `3ec9efc55ab1ce42d221fd96e04b21bcc8bb925fcdffabda5ce8edc9355b4c3b`; bundle 1.5.3 (15),
+  background modes unchanged, WatchPlayer 1.0.17 unchanged (`53167f6d…`), no profile; archive
+  `build/HuaSideload-p2b.xcarchive`. Reinstall over the existing app (new build number makes
+  iOS update it cleanly).
+
+### Phase 2 fix build 2 (2026-12-20) — Find-my-phone session teardown
+
+Field report (user, on the first Phase 2 build): Find Device on the watch rings the phone,
+but the ring **cannot be stopped from the watch**, and once it is stuck the watch ignores the
+next Find-device attempt (its Find screen is stuck open). This is the same class as the
+music/play "session won't close" bugs — a watch-initiated session with no reliable phone-side
+teardown.
+
+Fixes:
+- **Stop semantics hardened.** A start is only TLV `0x01 == 0x01`; a bare packet, the boolean
+  `0`, the stop code `2`, or a missing value all mean **stop**. (The phone's own StopRequest
+  uses code `2`, so mis-reading `2` as start would keep the ring going forever.)
+- **The phone always ends the session.** On *any* stop (watch stop, in-app Stop, disconnect,
+  60 s auto-stop) the phone sends `0x0B/0x02` StopRequest so the watch leaves its Find-device
+  screen — otherwise the watch's screen stays up and a second Find-device tap produces
+  nothing. No-op when not paired.
+- **Auto-stop backstop.** The ring ends automatically after 60 s (mirrors Huawei Health), so a
+  lost watch-stop can never leave the phone ringing forever.
+- **Diagnostics in the Log tab.** Every inbound `0x0B/0x01` is logged with its exact TLV tags
+  (`[01=…]`), and an inbound `0x0B/0x02` is logged as a stop, so a hardware test shows once and
+  for all whether the Fit 4 sends a stop value, and which one.
+- Unit test extended: value `2` is a stop.
+
+Rebuilt IPA (build **16**), SHA-256
+`f630bed9e907588907165dd59e667a4c2f0c83573dc1c7c4b39e649a1279dc7b` (repo root and
+`build/`), same 1.5.3 line, WatchPlayer unchanged, unsigned. Archive
+`build/HuaSideload-p2c.xcarchive`.
+
+Hardware test to confirm (after install):
+1. Watch → Find device → rings; press stop/back on the watch → ring ends **and** the watch's
+   Find screen closes. If it does not end, open the Log tab: it must show a `⌚ Find phone:
+   stop […]` line (the watch did send a stop) or nothing (the watch sent no stop at all, so the
+   phone's 0x0B/0x02 + auto-stop are the only way).
+2. Let it ring past 60 s → it stops by itself and the watch screen closes.
+3. Ring, stop from the app, then Find-device again from the watch → it rings again (screen was
+   released).
+
+### Phase 2 fix build 3 (2026-12-20) — field log: find-phone ack loop + weather/calendar gates
+
+The user's field log showed the find-phone fix had introduced a **ping-pong loop**: the watch
+answers our `0x0B/0x02` StopRequest with `0x0B/0x02 [7F=100000]` (a success ack), and build 16
+treated every inbound `0x0B/0x02` as a new stop and replied with another StopRequest — the two
+sides echoed each other every ~0.36 s until the log filled with `Find phone stop` lines. The
+same log confirmed the watch's Find-device end signal is `0x0B/0x02` (not `0x0B/0x01`=0), so
+that branch stays a stop trigger, but it must never be answered.
+
+Fixes in build 17:
+- **Find phone: reply only on a real transition.** `stopRinging` now sends the `0x0B/0x02`
+  StopRequest only when a ring actually ended (`wasRinging`); an inbound ack while silent is
+  ignored, breaking the echo loop. The silent-enough inbound ack is forwarded as a stop, so a
+  watch-driven stop still ends the ring.
+- **Weather: automatic location actually engages.** Location is requested at feature attach
+  (not only after pairing) and `pushWeather` no longer waits idly for a first fix — it pushes
+  the best source right away (preset city fallback), and the real located forecast replaces it
+  the moment the first CoreLocation fix lands. So weather always appears, and shows the phone's
+  location the moment permission is granted.
+- **Calendar: access gate is visible.** `kickSync` first checks EventKit access and, if not
+  granted, says so in the section and asks for permission instead of silently doing nothing —
+  making "my test event didn't sync" diagnosable (permission, or the watch calendar app not
+  answering the sync offer).
+
+Rebuilt IPA (build **17**), SHA-256
+`d5d02d81006db1ec65a96dc761d34c34b6b82440819b9c967d8037dcc2c003db` (repo root + `build/`),
+WatchPlayer unchanged, unsigned; archive `build/HuaSideload-p2d.xcarchive`.
+
+### Phase 2 fix build 4 (2026-12-20) — background find-phone + weather forecast gate
+
+A full, clean field log (build 17) confirmed build 17 already fixed the find-phone ack loop and
+the stop:
+- watch `0x0B/0x01 [01=01]` → ring; watch `0x0B/0x01 [01=02]` → stop; one `0x0B/0x02` out, one
+  `7F=100000` ack back, then silence — no ping-pong.
+- The watch's Find-device **end signal is `0x0B/0x01` with value `02`** (not `0x0B/0x02`, which is
+  the ack). Both are handled.
+
+Remaining field issue — "find phone only rings while Hua is open": when the app is woken by BLE
+in the background, `startRinging` tried to create + activate the playback audio session *in that
+moment*, which iOS declines when woken in the background: the state went "ringing" but no sound
+played. Fix in build 18:
+- `FindPhoneTone.prepare()` configures and **activates the playback session at app launch
+  (attach) and on pairing**, and holds it active (stop no longer deactivates it), so a background
+  BLE wake can start the ring on the already-active session. `start()` re-prepares defensively.
+- Hard limit that cannot be coded around: if the user **swipes the app away (force-quit)**, iOS
+  does not relaunch a manually-killed app for BLE events, so it cannot ring until reopened.
+  Backgrounded (home/swipe-up, not killed) is exactly what the fix targets.
+
+Also from the same log:
+- **Weather**: automatic location now works (second push used the detected place, e.g. "1° in
+  Belgorodsky District, Belgorod Oblast", after the preset fallback). The watch **rejects the
+  0x0F/0x08 forecast frame with error 115001** (its capability table lists weather command 0x01
+  only), so build 18 stops sending forecast and no longer shows the misleading error; current
+  conditions still drive the weather screen.
+- **Calendar works**: `✓ 📅 12 calendar events pushed to the watch` — P2P offer accepted, file
+  type 7 uploaded (10419 B, hash, chunks, result status 1). One benign race (`another upload is
+  running`) self-retried and succeeded.
+- **Alarms / Contacts work**: `Alarms set on the watch (4)`, `Contacts pushed to the watch (30)`.
+
+Rebuilt IPA (build **18**), SHA-256
+`1fca86591bd96b178a900703db85e69753fd3a3176dec16d7b4a17833a58d17a` (repo root + `build/`),
+WatchPlayer unchanged, unsigned; archive `build/HuaSideload-p2e.xcarchive`.
+
+### Phase 2 fix build 5 (2026-12-20) — silent ring is now diagnosable
+
+A fresh field log showed the find-phone **protocol** is now flawless: many ring/stop cycles, all
+answered, stop `0x0B/0x01 [01=02]`, single `0x0B/0x02` out, single 7F ack back — no loop. The ring
+died *silently live* right after that capture, with heavy `0x25` music-card / Spotify traffic just
+before it (repeated `Music screen … timeout`) — the classic setup for the audio session being
+busy. The reason this kept hiding: `FindPhoneTone` swallowed every `setActive`/`engine` error in an
+empty `catch`, so the app logged "ringing" while playing nothing.
+
+Fixes in build 19:
+- **Audio failures now surface in the Log tab.** `FindPhoneTone.prepare()` and `start()` report the
+  exact `AVAudioSessionErrorCode`/`AudioToolbox` message; the tone's `isAudible` is checked by the
+  feature, which logs `🔇 Ring could not start: audio session busy` when a ring starts silent.
+  The next reproduction settles the cause first try: if the Log shows `🔇 … audio`, it's the
+  session; if it shows nothing, the failure is earlier (BLE / dispatch).
+- No other behaviour changed — protocol, teardown, auto-stop all as in build 18.
+
+Rebuilt IPA (build **19**), SHA-256
+`ce65ad116ab9e9fdefea445e865b2d95e4942e3650b0ac915028f60ee0d2240c` (repo root + `build/`),
+WatchPlayer unchanged, unsigned; archive `build/HuaSideload-p2f.xcarchive`.
+
+Build 19 final: on top of the diagnostics above, the ring's playback category now uses
+`.duckOthers`, so when the ring starts while Spotify / another app is playing (exactly the field
+situation: music-card traffic right before the ring died), iOS ducks that app's audio and plays
+the alarm over it rather than refusing the session. Rebuilt, SHA-256
+`b4dc15cce971f94df8e7d41bb7f39d76667c5b95ed6e0344149ce2627a87b5c2` (repo root + `build/`).
+Archive `build/HuaSideload-p2f.xcarchive`; WatchPlayer unchanged; unsigned.
+
+### Phase 2 fix build 6 (2026-12-20) — find-phone ring survives other audio (Option B)
+
+Field report (build 19): the ring works once (manual in-app ring), then "the next audio that
+runs on the phone" kills it until the app rings/stops it by hand again. Diagnosis: the playback
+session is pre-activated but idle, so iOS deactivates it as soon as another app (Spotify over the
+music card), a call teardown, or our own volume probe takes the hardware. A backgrounded app
+cannot re-activate a dead session on demand, so `setActive(true)`/`engine.start()` failed
+silently from the BLE wake.
+
+Fixes in build 20 (Option B — hygiene + recovery, no always-on silent loop):
+- **Interruption/route re-arm:** `FindPhoneTone` observes `AVAudioSession.interruptionNotification`
+  (`.began` stops the tone; `.ended` re-activates and restarts the ring if wanted, or re-arms the
+  session when idle) and `routeChangeNotification` (`.oldDeviceUnavailable` re-arms; `.newDeviceAvailable`
+  re-arms when not armed).
+- **Retrying, observable activation:** failed `setActive`/`engine.start()` retry on a short ladder
+  (150/400/900 ms) and log each failure and retry to the Log tab (`Find-phone audio: …`).
+- **No self-deactivation while the ring holds the session:** while `FindPhoneAudioHold.isHolding`
+  (session armed/ringing), `WatchSpeaker.finish()` and the media-volume probe skip `setActive(false)`,
+  restore `.playback + .duckOthers`, and ask the ring to re-arm; the diagnostics probe too.
+- **Testable policy:** `HuaSideload/Services/FindPhone/FindPhoneAudioArbitration.swift` holds the
+  pure state machine (`FindPhoneAudioArbiter`, retry ladder, hold registry), covered by
+  `Tests/HuaSideloadParsingTests/FindPhoneAudioTests.swift`.
+- Honest limit: while Spotify is *actively* playing from deep background the hardware belongs to
+  Spotify at that instant, so the ring cannot be guaranteed audible until it stops (then the
+  `.ended` re-arm kicks in).
+
+Rebuilt IPA (build **20**), SHA-256
+`07ef05aa30c643be171eae33e181c94bc8e902117f99582ed4d3a022c3196c60` (repo root + `build/`),
+`build/HuaSideload-1.5.3-phase2-unsigned.ipa`, WatchPlayer unchanged, unsigned; archive
+`build/HuaSideload-p2g.xcarchive`.
+
+### Phase 2 fix build 7 (2026-12-21) — Find Watch (phone → watch) over DataSync
+
+The reverse of Find My Phone: the app makes the watch ring/vibrate so the user can find it. The
+capability dump showed expand bits **79** (`supportsFindDeviceAbility`) and **83**
+(`supportsDeviceCommandConfig`) both set on the Fit 4 / 6.1.0.117, and the watch already carries
+unsolicited `0x37/0x01` traffic — the DataSync channel is live even though service 0x37 is not in
+the advertised services list, so the feature gates on the bitmap, never on that list.
+
+Implementation (build 21):
+- **`HuaSideload/HuaweiDataSync.swift`** (new, pure, `swift test`-covered): service 0x37 constants,
+  `FindWatchConfig` sending service/command 0x37/0x01 to `hw.unitedevice.finddevice`/`findDevice`
+  (config id `0x35A66FA2`, action **2** start / **1** stop), a swap-tolerant ack parser
+  (`0x7F` = 100000 accepted), `isFindDeviceReply`, and the capability gate (`FindWatchCapability`,
+  bits 79 + 83, three-outcome verdict).
+- **`HuaSideload/HuaweiSession.swift`:** `request(...)` gained an optional `match:` predicate so a
+  reply is only consumed when it is actually ours; the watch floods unsolicited 0x37/0x01 frames,
+  so service+command alone would steal or lose the ack. Added `dataSyncConfig(...)` that always
+  requires a predicated reply.
+- **`HuaSideload/FindWatchFeature.swift`** (new `WatchFeature`): "Find Watch" section with the
+  ring button, 30 s auto-stop, Stop, connection-loss reset, capability gate every pairing, and a
+  vibrating-notification fallback (0x02) whenever the DataSync path is blocked — the button never
+  does nothing. Registered in `WatchFeatures.load()`.
+- **`HuaSideload/WatchFeature.swift` + `WatchLink.swift`:** host gained
+  `requestDataSyncConfig(_:label:timeout:match:)`.
+- **Tests:** `Tests/HuaSideloadParsingTests/FindWatchTests.swift` — byte-exact ring/stop TLVs,
+  swappable ack parsing (success, error, missing 0x7F), echoed item, reply matcher, capability gate
+  outcomes and bit layout. `swift test` green (294).
+
+Verification: `swift test` 294 pass; Release build succeeds; archive
+`build/HuaSideload-p2h.xcarchive`; unsigned IPA
+`HuaSideload-1.5.3-phase2-unsigned.ipa` (build/ + repo root), SHA-256
+`df671bc92e497d4a974d462d7dba9c682a8400a309ee703285429800a715861c`, CFBundleVersion 21.
+
+Open findings from the build 20 capability dump (not fixed in 21, tracked for a follow-up build):
+- Music card timeouts are explained: `Music (25)` does not advertise `0x25/0x01` or `0x25/0x03`,
+  the exact commands the card push/buttons wait on.
+- `0x1F/0x01` (58 B) arrives from the watch every ~20 s and is unhandled.
+- `FileUpload (28)` advertises no commands yet uploads work via 0x28/05–07 — same lesson as 0x37:
+  gate on bitmaps and observed traffic, not the advertised command table.
+
+### Phase 2 fix build 8 (2026-12-21) — calendar root cause + Apple Health write-back
+
+Two field reports: (1) the watch's calendar app shows nothing — no events, ever, calendar app open
+or not; (2) the health data only ever displays in the app and never reaches Apple Health.
+
+#### Calendar: the file format silently discarded by the watch (root cause)
+
+Gadgetbridge's proven `HuaweiP2PCalendarService.getCalendarFileContent` shows the calendar file's
+**first int32 is the sync flag** (0 = full sync, 1 = incremental), followed by **chunks of at most
+10 events**, each `[int32 length][JSON {"major","minor","scheduleList"}]` with a cumulative per-
+chunk minor (`chunk i` adds `chunk.count * (i + 1)`).
+
+We sent `[int32 minor counter][int32 length][one big JSON]` — the minor counter (always ≥ 1) sat
+exactly where the watch reads the sync flag, so **every upload announced itself as an incremental
+sync against a base schedule the watch does not hold, and the watch silently dropped every
+event**. This is why the build-4 field log showed "12 calendar events pushed" (transfer-level
+success) while the watch's calendar app never rendered anything.
+
+Fixes (build 22):
+- `CalendarP2P.calendarFileData(major:events:fullSync:)` — the chunked sync-flag format, byte-exact
+  with Gadgetbridge (chunks of 10, cumulative minor), plus `emptyCalendarFileData` for the
+  clear-the-watch-schedule case. `nextMinor()`/the minor counter is gone (the minor is a per-chunk
+  file-internal version, not a sync counter).
+- The watch's reply is honored: `scheduleCount` (tag 0x04) caps the number of events; the watch's
+  own days horizon (tag 0x05, 4-byte BE) bounds the fetch (never above our 14-day cap).
+- Gadgetbridge's empty decision tree: an empty result with a known up-to-date base (watch minor 0
+  + major present) answers "no sync required" (1/4); a first sync with nothing to send uploads an
+  empty full-sync file that clears the watch's schedule.
+- `calendar_id` defaults to `"0"` like Gadgetbridge; the update-operation constant is 3 (was 2).
+- Upload retried once after 1.5 s (the field-observed benign "another upload is running" race).
+- Diagnostics name each hop: the watch's parsed state (mode/minor/max/horizon), the chunk/byte
+  count on success, the exact failing step on failure.
+
+P2P codes corrected to Gadgetbridge's field-proven values:
+- Acknowledgements for watch-initiated P2P ping **and** data are `0xCF` (we acked pings with
+  0xCD before — not a code Gadgetbridge ever acks with).
+- `sendP2PCommand` now requires the ping reply to prove the target app is present (`0xCA` per
+  Gadgetbridge, or the Wear-Engine variant `0xCD`); any other reply (e.g. `0xCE` app closed /
+  identity mismatch) is logged with its exact code instead of silently proceeding to send data.
+
+#### Apple Health write-back (HealthKit), build 22
+
+The health tab was read-only; the watch's measurements never left the app. Now:
+- **`Services/HealthKit/HealthKitMapper.swift`** (pure, `swift test`-covered): per-minute samples →
+  Apple Health items for **steps, active energy, distance, heart rate, resting heart rate, SpO2**
+  (fraction + `%` unit). Per-minute deltas are written; the day-totals command is deliberately NOT
+  written (it would double count against the summed minute series). Zero/insane values skipped.
+- **`Services/HealthKit/HealthKitWriter.swift`**: `HKHealthStore` writes with **existing-sample
+  dedupe by type + start date** (idempotent forever — re-syncs and reinstalls never double-write,
+  no UserDefaults markers to lose), per-type batch saves that never abort the whole sync, and a
+  named `HealthKitUnavailable` error when HealthKit is missing at runtime (entitlement not
+  provisioned at signing time).
+- **WatchLink**: `syncToHealthKit(days:)` — pulls samples through the same health protocol, maps,
+  dedupes, writes, and logs the result. **Auto-sync: 1 day after every successful health pull**
+  (when enabled). Enabling the toggle immediately backfills 7 days.
+- **HealthTab**: new "Apple Health" section — toggle, status line (synced time / issue), and a
+  "Backfill 7 days" button.
+- **project.yml**: `NSHealthShareUsageDescription` + `NSHealthUpdateUsageDescription`, and a
+  `com.apple.developer.healthkit` entitlement (effective once the app is signed with it, e.g. by
+  Signulous; until then the runtime degrades with the named error above).
+
+Scope line: **sleep (TruSleep 0x0C/0x0D + the compressed payload parser) and workouts (0x17)** are
+the remaining health types — both need captured traffic from this watch to port firmly (Gadgetbridge
+references: `FitnessData` sleep containers, `HuaweiTruSleepParser`, `HuaweiWorkoutSyncManager`).
+Documented as the next health increment, deliberately not byte-guessed.
+
+Verification: `swift test` **302 pass** (8 new: calendar chunk bytes/flag/empty/days +
+mapper units/fractions/skips); Release build succeeds; archive `build/HuaSideload-p2i.xcarchive`;
+unsigned IPA `HuaSideload-1.5.3-phase2-unsigned.ipa` (build/ + repo root), SHA-256
+`22751c57dc9dbf76db4abd03be3015475ee578009c831040e989606597337624`, CFBundleVersion 22.
+
+### Phase 2 fix build 9 (2026-12-21) — HealthKit crash fix: entitlement probe before any HKHealthStore
+
+Field report on build 22: turning the Apple Health toggle on crashed the app, and with the toggle
+persisted on, merely being on the Health page (auto-sync after the health pull) crashed it too.
+
+Root cause: **the app is signed without the `com.apple.developer.healthkit` entitlement, and
+touching HKHealthStore's authorization without the entitlement aborts the app with an uncatchable
+Objective-C exception.** `HKHealthStore.isHealthDataAvailable()` cannot be the gate — it returns
+true on any iPhone regardless of the entitlement — so build 22 walked straight into the crash on
+every sync (toggle-on backfill, and the automatic 1-day sync after each health pull).
+
+Fixes (build 23):
+- **`Services/HealthKit/HealthKitEntitlements.swift`** (new, pure, unit-tested): parses the app's
+  embedded provisioning profile (`embedded.mobileprovision`, a CMS blob wrapping an XML plist),
+  slices the plist out by XML markers, and reports whether `com.apple.developer.healthkit` is
+  granted. No profile (unsigned build) or no key = not entitled. Cached for the process lifetime.
+- **`HealthKitWriter`**: the `HKHealthStore` is now a `lazy var` constructed only after the new
+  static gate `featureAvailable` (= entitlement granted AND HealthKit on for the device) — with
+  the entitlement absent, no HealthKit symbol is ever touched, so nothing can crash.
+- **WatchLink**: the toggle setter refuses to enable without the entitlement and shows the named
+  issue instead; `syncToHealthKit` self-heals installs that persisted "on" under build 22 (turns
+  the toggle off with the same named issue); the backfill is now **day by day** (each pull at the
+  field-proven 24 h size, one bad day never cancels the rest).
+- **HealthTab**: the Apple Health section shows the entitlement explanation immediately when the
+  signing lacks it.
+
+Verification: `swift test` **307 pass** (5 new: profile with/without the key, false value,
+garbage/empty data, binary junk around the plist); archive `build/HuaSideload-p2j.xcarchive`;
+unsigned IPA `HuaSideload-1.5.3-phase2-unsigned.ipa` (build/ + repo root), SHA-256
+`ecdf7bff531e8c0cf64533737d6b0564e8306335242f846a4e7f5fe057e5d696`, CFBundleVersion 23.
+
+Outcome on a Signulous signing without HealthKit: the feature stays off with a named explanation —
+crash impossible. It lights up on any signing that provisions the entitlement.
+
+### Phase 2 fix build 10 (2026-12-21) — the real entitlement ground truth + calendar upload queue
+
+Field report on build 23: the app still crashed once with the Apple Health toggle on (then the
+self-heal turned the toggle off and the app was usable). Root cause of the leftover crash: the
+build-23 probe read the **provisioning profile's** entitlement list — but a profile only lists
+what CAN be granted. Signulous ships profiles that advertise HealthKit while signing the binary
+WITHOUT embedding the entitlement into the code signature, and the kernel enforces the signature,
+not the profile. The profile-based probe believed "entitled" → HKHealthStore touched → the same
+uncatchable exception.
+
+Fixes (build 24):
+- **`HealthKitEntitlements` now parses the code signature out of the executable itself** (pure
+  Mach-O byte parsing, unit-tested with synthetic thin/FAT signed images): header magic (LE thin /
+  BE FAT) → arm64 slice → `LC_CODE_SIGNATURE` (0x1D) → `CSMAGIC_EMBEDDED_SIGNATURE` (0xFADE0CC0)
+  SuperBlob → slot 5 (`CSSLOT_ENTITLEMENTS`) → `CSMAGIC_EMBEDDED_ENTITLEMENTS` (0xFADE7171) blob →
+  plist. This is the same source the kernel uses, so it cannot lie. Validated against a real
+  Apple-signed binary: the parsed key list matches `codesign -d --entitlements :-` exactly.
+  Unsigned/unparseable/DER-only images = not entitled (the safe direction — no HK touch).
+- Provisioning-profile parsing kept as diagnostics only (tests unchanged); no longer the gate.
+- **Calendar upload serialization**: the session gained `waitForUploadIdle(timeout:)` (host
+  passthrough included) and the calendar file now waits up to 30 s for the pairing-time uploads
+  (notification icons stream for several seconds right after pairing) before uploading, plus a
+  retry ladder (2 s / 5 s). The field log showed the calendar losing that race twice in a row.
+- **Auto health sync runs only in the foreground**: HealthKit may present its consent sheet, which
+  cannot happen from a background BLE wake; the manual paths always run from the UI.
+
+Verification: `swift test` **311 pass** (9 entitlement tests: synthetic thin/FAT signed images
+with/without the key, wrong slot, garbage/unsigned; profile parser kept); archive
+`build/HuaSideload-p2k.xcarchive`; unsigned IPA `HuaSideload-1.5.3-phase2-unsigned.ipa`
+(build/ + repo root), SHA-256
+`0c8a0f2009f0fadd23466c83ef01fadbecf0bc671bcae1a44fc34c60e9b8146e`, CFBundleVersion 24.
+
+Expected outcomes on the field: if Signulous's signature embeds `com.apple.developer.healthkit`,
+the Apple Health toggle works end to end; if it does not, the section says so by name and nothing
+can crash — which is also the definitive answer to the open research question of whether Signulous
+provisions HealthKit at all.
+
+### Phase 2 fix build 11 (2026-12-21) — calendar ids are numbers + HealthKit waits for a real signing
+
+Field log (build 24) showed the calendar **upload now succeeds** (`📅 13 calendar events pushed
+(2 chunks, 11407 bytes)`, watch result status 1) but the watch's calendar app still shows an empty
+schedule. The remaining mismatch is inside the JSON: Gadgetbridge sends `event_id`, `event_uuid`
+and `calendar_id` as **numbers** (Android CalendarContract row ids). We were sending EventKit's
+UUID strings, and the watch's calendar app parses those fields as numbers — one non-numeric id
+makes its parser reject the whole `scheduleList`, which renders as "nothing on schedule".
+
+Fixes (build 25):
+- **`CalendarP2P.numericID`**: any identifier becomes a stable positive 31-bit FNV-1a hash
+  (already-numeric ids pass through, empty → "0"). `event_id`, `event_uuid` (`<id>_<begin>`) and
+  `calendar_id` are now numeric in both add and delete forms; the same event keeps the same id
+  across syncs, so update/delete stay addressable.
+- **Account fields filled**: `account_name` from the EventKit source title and `account_type` from
+  the source type (local/caldav/exchange/mobileme/subscribed/birthdays) instead of empty strings.
+
+Apple Health on the current signing (still crashes the app): the code-signature probe and all
+guards remain, and build 25 adds a **verified gate** — automatic post-pull syncs only run after a
+HealthKit write has actually succeeded on this install (`HuaSideload.healthkit.verified`). A
+signing that looks entitled but cannot use HealthKit therefore cannot crash the app in any
+automatic path; the section warns before the first manual attempt. The feature is expected to
+work fully only with a signing that genuinely supports HealthKit (e.g. an apptesters
+certificate — field report: apptesters supports entitlements up to VPN extensions).
+
+Verification: `swift test` **312 pass** (numeric-id stability/shape + JSON id fields); archive
+`build/HuaSideload-p2l.xcarchive`; unsigned IPA `HuaSideload-1.5.3-phase2-unsigned.ipa`
+(build/ + repo root), SHA-256
+`20267a9f0341d5664100699b7007635085bd648132fc2957b9c51959629e3caa`, CFBundleVersion 25.
+
+### Phase 2 fix build 12 (2026-12-21) — calendar timestamps in milliseconds + the full weather field set
+
+#### Calendar: `dtstart`/`dtend` must be epoch MILLISECONDS
+
+Gadgetbridge fills the calendar JSON from Android `Instances.BEGIN/END`, which are **milliseconds**
+(their reminder math divides by 1000), and writes them directly. We were sending **seconds**, so
+every event landed in January 1970 — the file uploaded, the watch acked status 1, and its calendar
+app still showed an empty schedule. This closes the chain: build 22 fixed the file format, build 25
+made ids numeric, build 26 fixes the time unit.
+
+Also added Gadgetbridge's reset dance: when the watch reports a nonzero minor (ours: 16 = the
+cumulative minor of our earlier 13-event upload, kept by the watch), a full sync whose version it
+does not see as newer can be ignored. The feature now uploads an empty full-sync file (minor 0)
+first, then the data file — exactly `HuaweiP2PCalendarService`'s `lastCalendarEvents == null &&
+minorVersion != 0` path.
+
+#### Weather: everything the watch accepts, gated on its real capability bits
+
+- **All current-condition fields** Gadgetbridge sends: icon, wind (octant + Beaufort), high/low,
+  location, temperature, unit, AQI, PM2.5, observation time, source, plus the extended set —
+  **UV index** (expand bit 47) and **humidity / wind speed value / feels-like** (expand bit 192).
+  Both bits are set on the Watch Fit 4.
+- **Sub-zero temperatures**: encoded as signed bytes now (two's-complement); clamping turned -3°C
+  into 0°C before.
+- **Wind formula fixed**: Gadgetbridge's truncating `(degrees/45 + 0.5) % 8`, 0 → N (8), and the
+  low byte is the Beaufort scale value, not km/h; the stray top-level 0x03 tag is gone.
+- **Icon mapping fixed**: the WMO code from Open-Meteo was fed to the OpenWeatherMap mapper, so the
+  watch always received the "unknown" icon (0x63). It now goes through `OpenMeteo.icon(forWMO:)`.
+- **AQI + PM2.5** from Open-Meteo's keyless air-quality endpoint (best effort, never fatal).
+- The forecast frame (0x0F/0x08) stays off: the watch does not advertise that command and rejects
+  it with 115001; the app now logs exactly which weather fields the watch accepted.
+- The app's Weather section shows the expanded snapshot (temperature, feels-like, high/low,
+  humidity, wind + compass, UV, AQI, PM2.5).
+
+Verification: `swift test` **318 pass** (weather: signed bytes, Beaufort, octant, capability bits,
+full-field TLV, gating; calendar: millisecond timestamps); archive `build/HuaSideload-p2m.xcarchive`;
+unsigned IPA `HuaSideload-1.5.3-phase2-unsigned.ipa` (build/ + repo root), SHA-256
+`bd201a7fdbe9f3ce09fff66696215ea3f6c6502fd7717076ba5595adb5307d62`, CFBundleVersion 26.
+
+### Phase 2 fix build 13 (2026-12-21) — screenshots, heart-rate alerts, music-card fix
+
+#### Screenshots (watch → phone)
+
+The watch's screenshot gesture captures the screen and pushes it to the phone's companion over
+P2P (module `hw.unitedevice.screenshot`, package `com.huawei.watch.screenshot`); with no listener
+and no watch→phone file transport the image was announced and dropped. Build 27 adds both:
+
+- **`FileDownloadCodec`** (pure, tested): 0x2C incoming announcement parse + ack, hash/info/block/
+  complete requests, and the 0x05 block-body parse ([fileId][offset BE32][unknown][data]).
+- **`HuaweiFileDownload`**: the watch announces (0x2C/0x07), the phone acks, downloads hash →
+  info (timeout/max block/encryption) → block requests whose data streams back as 0x2C/0x05 →
+  completion (0x2C/0x06), then hands the bytes to the feature that owns the source package.
+  Ported from Gadgetbridge `HuaweiFileDownloadManager` (incoming path) with every hop logged.
+- **Session**: 0x2C/0x07 and 0x2C/0x05 are routed to the download manager; 0x2C/0x05 was removed
+  from the non-TLV command list so an encrypted block TLV is decrypted by the generic path.
+- **`ScreenshotFeature`**: answers the format negotiation (operateType 1 → device info JSON →
+  operateType 3), saves the PNG to the app's `Documents/Screenshots` (visible in Files) **and**
+  Apple Photos (add-only; `NSPhotoLibraryAddUsageDescription` added), confirms the transfer
+  (operateType 2), keeps the last shots as thumbnails in a new Screenshots section. Round watches
+  (watchType 1 + cutout) get Gadgetbridge's circular crop; the Fit 4's rounded rectangle is kept
+  as rendered.
+
+#### Heart-rate alerts
+
+- **`HeartRateAlertLogic`** (pure, tested): high/low thresholds with hysteresis (re-arm band of
+  5 BPM), a 90 s cooldown, and an ignore range for sensor noise (25…250 BPM).
+- **`HeartRateAlerts`**: settings in UserDefaults, local notifications (UNUserNotificationCenter,
+  banner also in the foreground via a delegate) and an app-log line per alert.
+- Wired to the live stream (`receiveBeats`) with toggles and steppers (high 100–200, low 30–70)
+  in the Live heart rate section.
+
+#### Music card
+
+The card opened and buttons worked, but every metadata push logged a 3 s timeout: this firmware
+never acknowledges 0x25/0x02 (its capability table omits 0x25/0x01 and 0x03 as well, yet the watch
+uses both). `setMusicInfo` is now fire-and-forget, like Gadgetbridge's update — the card receives
+artist/title/state/volume without error spam.
+
+Verification: `swift test` **325 pass** (HR logic: fire-once/re-arm/cooldown/noise; file download
+codec: announcement+ack, block parse, requests/info); archive `build/HuaSideload-p2n.xcarchive`;
+unsigned IPA `HuaSideload-1.5.3-phase2-unsigned.ipa` (build/ + repo root), SHA-256
+`39d4d6c7778d8930daede9aafe021e8739fb7618191b46c93176ed0b007187bb`, CFBundleVersion 27.

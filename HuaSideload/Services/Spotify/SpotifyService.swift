@@ -59,8 +59,13 @@ final class SpotifyService: CompanionService, ObservableObject {
     }
 
     private final class FetchJob {
+        let client: ServiceClient
         var task: Task<Result<FetchedPlayback, SpotifyAPIError>, Never>?
         var completed = false
+
+        init(client: ServiceClient) {
+            self.client = client
+        }
     }
 
     private var lastPlayback: PlaybackCache?
@@ -131,9 +136,25 @@ final class SpotifyService: CompanionService, ObservableObject {
     }
 
     private func prepareSession(_ context: ServiceContext) {
+        // The native Music card shares the account and caches but has no watch-app page
+        // session. It must never rotate the watch session, reset the watch caches, or
+        // cancel a WatchPlayer request.
+        if context.client == .musicCard {
+            if !auth.hasStoredTokens && lastPlayback != nil {
+                resetSessionCaches()
+            }
+            return
+        }
         if currentSessionID != context.sessionID {
             currentSessionID = context.sessionID
-            cancelActiveFetch()
+            // A music-card fetch or any multi-client fetch is shared work, not stale
+            // watch-page work: let the new watch session wait for it instead of
+            // cancelling it.
+            let sharedWithCard = activeFetchJob?.client == .musicCard
+            let hasOtherWaiter = activeFetchWaiters > 0
+            if !sharedWithCard && !hasOtherWaiter {
+                cancelActiveFetch()
+            }
             resetSessionCaches()
         }
         if !auth.hasStoredTokens && lastPlayback != nil {
@@ -184,7 +205,7 @@ final class SpotifyService: CompanionService, ObservableObject {
         counters.lastPollReason = op
         let userAction = op != "poll"
         do {
-            let fetched = try await fetchPlaybackShared(budget: budget)
+            let fetched = try await fetchPlaybackShared(budget: budget, client: context.client)
             let fetchedAt = context.clock.now()
             return freshPlaybackPayload(fetched: fetched, fetchedAt: fetchedAt, context: context, userAction: userAction)
         } catch let error as SpotifyAPIError {
@@ -248,13 +269,13 @@ final class SpotifyService: CompanionService, ObservableObject {
         return .ok(snapshot.dictionary())
     }
 
-    private func fetchPlaybackShared(budget: SpotifyBudget) async throws -> FetchedPlayback {
+    private func fetchPlaybackShared(budget: SpotifyBudget, client: ServiceClient) async throws -> FetchedPlayback {
         try budget.requireWork()
         let job: FetchJob
         if let existing = activeFetchJob, !existing.completed, existing.task != nil {
             job = existing
         } else {
-            let newJob = FetchJob()
+            let newJob = FetchJob(client: client)
             let task = Task<Result<FetchedPlayback, SpotifyAPIError>, Never> { [weak self, weak newJob] in
                 let result: Result<FetchedPlayback, SpotifyAPIError>
                 if let self {
@@ -918,7 +939,7 @@ final class SpotifyService: CompanionService, ObservableObject {
 
     private func postCommandSnapshot(context: ServiceContext, budget: SpotifyBudget) async -> ServicePayload {
         do {
-            let fetched = try await fetchPlaybackShared(budget: budget)
+            let fetched = try await fetchPlaybackShared(budget: budget, client: context.client)
             let fetchedAt = context.clock.now()
             return freshPlaybackPayload(fetched: fetched, fetchedAt: fetchedAt, context: context, userAction: true)
         } catch {

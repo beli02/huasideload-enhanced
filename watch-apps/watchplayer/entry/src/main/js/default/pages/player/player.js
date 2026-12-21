@@ -1,4 +1,5 @@
 import router from '@system.router';
+import app from '@system.app';
 import companion from '../../common/companion.js';
 import viewLib from '../../common/spotifyView.js';
 import selection from '../../common/selection.js';
@@ -60,7 +61,10 @@ export default {
         nextColor: '#555555',
         likeLabel: 'Like',
         likeColor: '#555555',
-        hintText: ''
+        hintText: '',
+        localShown: false,
+        localVolume: 0,
+        localVolumeText: ''
     },
 
     onInit() {
@@ -76,6 +80,10 @@ export default {
         this.seekTimer = null;
         this.seekInFlight = false;
         this.seekTargetMs = 0;
+        this.localVolumeBusy = false;
+        this.localVolumeTimer = null;
+        this.localVolumeConfirmed = 0;
+        this.localVolumeReadInFlight = false;
         var that = this;
         try {
             companion.openSession();
@@ -130,6 +138,7 @@ export default {
                 }
                 that.enter();
                 that.restartProgressTimer();
+                that.readLocalVolume();
             } catch (e) {
                 that.setError('show', e);
             }
@@ -141,6 +150,7 @@ export default {
         this.busy = false;
         this.devicesChecking = false;
         this.clearSeekTimer();
+        this.clearLocalVolumeTimer();
         this.draggingSeek = false;
         this.stopProgressTimer();
         try {
@@ -155,6 +165,7 @@ export default {
         this.visible = false;
         this.devicesChecking = false;
         this.clearSeekTimer();
+        this.clearLocalVolumeTimer();
         this.draggingSeek = false;
         this.stopProgressTimer();
         try {
@@ -607,6 +618,163 @@ export default {
         }
     },
 
+    clearLocalVolumeTimer() {
+        if (this.localVolumeTimer) {
+            clearTimeout(this.localVolumeTimer);
+            this.localVolumeTimer = null;
+        }
+    },
+
+    onSwipe(event) {
+        if (event && event.direction === 'right') {
+            this.clearSeekTimer();
+            this.clearLocalVolumeTimer();
+            this.stopProgressTimer();
+            try {
+                app.terminate();
+            } catch (e) {
+                // Ignore termination failures.
+            }
+        }
+    },
+
+    focusLocalVolume() {
+        var slider = this.$refs && this.$refs.localVolumeSlider;
+        var seek = this.$refs && this.$refs.seekSlider;
+        if (seek && typeof seek.rotation === 'function') {
+            try { seek.rotation({ focus: false }); } catch (e) {}
+        }
+        if (!slider) {
+            return;
+        }
+        try {
+            if (typeof slider.rotation === 'function') {
+                slider.rotation({ focus: true });
+            } else if (typeof slider.focus === 'function') {
+                slider.focus({ focus: true });
+            }
+        } catch (e) {
+            // Crown focus is best-effort.
+        }
+    },
+
+    focusSeek() {
+        var slider = this.$refs && this.$refs.seekSlider;
+        var local = this.$refs && this.$refs.localVolumeSlider;
+        if (local && typeof local.rotation === 'function') {
+            try { local.rotation({ focus: false }); } catch (e) {}
+        }
+        if (!slider) {
+            return;
+        }
+        try {
+            if (typeof slider.rotation === 'function') {
+                slider.rotation({ focus: true });
+            } else if (typeof slider.focus === 'function') {
+                slider.focus({ focus: true });
+            }
+        } catch (e) {
+            // Crown focus is best-effort.
+        }
+    },
+
+    readLocalVolume() {
+        if (!this.companionReady || !this.visible) {
+            this.localShown = false;
+            return;
+        }
+        var that = this;
+        try {
+            companion.request('mv', 'state', {}, function (result) {
+                if (!that.alive || !that.visible) {
+                    return;
+                }
+                if (result && result.ok === 1 && result.d && Number(result.d.xp || 0) === 1) {
+                    var level = Math.max(0, Math.min(100, Math.round(Number(result.d.vo) || 0)));
+                    that.localShown = true;
+                    that.localVolume = level;
+                    that.localVolumeText = level + '%';
+                    that.localVolumeConfirmed = level;
+                    setTimeout(function () {
+                        if (that.alive && that.visible) { that.focusLocalVolume(); }
+                    }, 60);
+                } else {
+                    that.localShown = false;
+                }
+            }, { budget: 4000, priority: 1 });
+        } catch (e) {
+            this.localShown = false;
+        }
+    },
+
+    onLocalVolumeChange(event) {
+        var next = sliderNumber(event);
+        if (next === null || isNaN(next) || !this.localShown) {
+            return;
+        }
+        var target = Math.max(0, Math.min(100, Math.round(next)));
+        this.localVolume = target;
+        this.localVolumeText = target + '%';
+        this.clearLocalVolumeTimer();
+        var that = this;
+        this.localVolumeTimer = setTimeout(function () {
+            that.localVolumeTimer = null;
+            that.commitLocalVolume();
+        }, 300);
+    },
+
+    commitLocalVolume() {
+        if (!this.localShown || !this.visible || !this.companionReady) {
+            return;
+        }
+        if (this.localVolumeBusy) {
+            var that = this;
+            this.localVolumeTimer = setTimeout(function () {
+                that.localVolumeTimer = null;
+                that.commitLocalVolume();
+            }, 200);
+            return;
+        }
+        var target = Math.max(0, Math.min(100, Math.round(Number(this.localVolume) || 0)));
+        if (target === this.localVolumeConfirmed) {
+            this.localVolumeText = target + '%';
+            return;
+        }
+        this.localVolumeBusy = true;
+        var current = this;
+        try {
+            companion.command('mv', 'set', { v: target }, function (result) {
+                if (!current.alive || !current.visible) {
+                    current.localVolumeBusy = false;
+                    return;
+                }
+                current.localVolumeBusy = false;
+                if (result && result.ok === 1 && result.d) {
+                    var actual = Math.max(0, Math.min(100, Math.round(Number(result.d.af) || target)));
+                    current.localVolume = actual;
+                    current.localVolumeText = actual + '%';
+                    current.localVolumeConfirmed = actual;
+                    if (actual !== target) {
+                        current.hintText = 'iPhone volume ' + actual + '%';
+                    }
+                    setTimeout(function () {
+                        if (current.alive && current.visible) { current.focusLocalVolume(); }
+                    }, 40);
+                    return;
+                }
+                current.localVolume = current.localVolumeConfirmed;
+                current.localVolumeText = current.localVolumeConfirmed + '%';
+                var code = (result && result.e) || 'api';
+                current.err = (code === 'volfail') ? 'iPhone volume failed' : viewLib.shortError(code);
+            }, { budget: 8000 });
+        } catch (e) {
+            this.localVolumeBusy = false;
+            this.localVolume = this.localVolumeConfirmed;
+            this.localVolumeText = this.localVolumeConfirmed + '%';
+            this.err = 'Could not send volume';
+        }
+    },
+
     onSeekChange(event) {
         var target = sliderNumber(event);
         if (target === null || isNaN(target) || this.busy ||
@@ -737,6 +905,7 @@ export default {
         // Always open: the volume page explains a latched/unsupported Spotify device and
         // exposes the separate opt-in iPhone media-volume probe when it is enabled.
         this.clearSeekTimer();
+        this.clearLocalVolumeTimer();
         this.stopProgressTimer();
         try {
             router.replace({ uri: 'pages/volume/volume' });

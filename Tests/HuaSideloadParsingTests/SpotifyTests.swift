@@ -274,13 +274,15 @@ func makeServiceFixture(clock: MutableClock = MutableClock(),
     return (service, auth, transport, store, backend, wall, clock)
 }
 
-func makeContext(clock: PlatformClock, deadlineMillis: Int64 = 5000, sid: String = "sessionone") -> ServiceContext {
+func makeContext(clock: PlatformClock, deadlineMillis: Int64 = 5000, sid: String = "sessionone",
+                  client: ServiceClient = .watchApp) -> ServiceContext {
     let now = clock.now()
     return ServiceContext(identity: VerifiedAppIdentity(package: "com.vesstra.watchplayer", certificateFingerprint: "FP"),
                           sessionID: sid,
                           deadline: ServiceDeadline(atMillis: now + deadlineMillis),
                           clock: clock,
-                          package: "com.vesstra.watchplayer")
+                          package: "com.vesstra.watchplayer",
+                          client: client)
 }
 
 func request(_ op: String, args: [String: Any] = [:], cid: String? = "cmd12345", id: Int = 1, sid: String = "sessionone") -> ServiceRequest {
@@ -633,6 +635,7 @@ final class SpotifyModelTests: XCTestCase {
         XCTAssertEqual(state.progressMs, 42_000)
         XCTAssertEqual(state.volume, 55)
         XCTAssertEqual(state.deviceName, "iPhone")
+        XCTAssertEqual(state.deviceID, "dev1")
         XCTAssertTrue(state.supportsVolume)
         XCTAssertTrue(state.activeDevice)
         XCTAssertFalse(state.nothingPlaying)
@@ -676,6 +679,7 @@ final class SpotifyModelTests: XCTestCase {
         XCTAssertEqual(snapPlaying.dictionary()["lk"] as? Int, 1)
         XCTAssertEqual(snapPlaying.dictionary()["st"] as? Int, 0)
         XCTAssertEqual(snapPlaying.dictionary()["nx"] as? Int, 10_000)
+        XCTAssertEqual(snapPlaying.dictionary()["di"] as? String, "dev1")
 
         // Paused progress does not advance; playing progress clamps to duration.
         let pausedState = SpotifyPlaybackMapper.map(json: playbackJSON(isPlaying: false, progress: 100_000), liked: -1)

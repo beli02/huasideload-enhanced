@@ -19,6 +19,12 @@ export default {
         });
     },
 
+    onSwipe(event) {
+        if (event && event.direction === 'right') {
+            this.goBack();
+        }
+    },
+
     goBack() {
         try {
             router.replace({ uri: 'pages/player/player' });

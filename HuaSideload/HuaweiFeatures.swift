@@ -246,11 +246,16 @@ enum P2P {
         static let ack: UInt8 = 3
     }
 
-    // Acknowledgement codes (Wear Engine): 0xCF = received, 0xCD = ping reply (app present),
-    // 0xCE (206) = general communication failure (app closed or peer identity mismatch, per Huawei's FAQ)
+    // Acknowledgement codes (Gadgetbridge): 0xCF acks every incoming ping/data; 0xCA (and the
+    // Wear-Engine variant 0xCD) is the watch's reply to OUR ping — app present. 0xCE (206) =
+    // general communication failure (app closed or peer identity mismatch, per Huawei's FAQ).
     enum Code {
         static let ok = 0xCF
-        static let pingReply = 0xCD
+        static let pingReply = 0xCA
+        static let pingReplyWearEngine = 0xCD
+
+        /// Reply codes for our ping that prove the target app is present.
+        static let appPresent: [Int] = [pingReply, pingReplyWearEngine]
     }
 
     struct Message {

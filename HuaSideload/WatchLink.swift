@@ -99,12 +99,47 @@ final class WatchLink: NSObject, ObservableObject {
     @Published private(set) var heartBeatCount = 0
     @Published private(set) var lastRR: Int?
     private var recentBPM: [Int] = []
+    // Set when the connection drops while the stream was on: restored after the next successful pairing.
+    private var resumeHeartRateAfterReconnect = false
     // Health data read from the watch (HealthData)
     @Published private(set) var healthTotals: HealthData.Totals?
     @Published private(set) var healthSamples: [HealthData.Sample] = []
     @Published private(set) var healthUpdated: Date?
     @Published private(set) var healthLoading = false
     @Published private(set) var healthError: String?
+    // Apple Health write-back (HealthKit): enabled by the user; every health pull syncs the last
+    // day automatically, the Health tab offers a 7-day backfill
+    @Published private(set) var isHealthSyncing = false
+    @Published private(set) var healthKitLastSync: Date?
+    @Published private(set) var healthKitIssue: String?
+    private let healthKitEnabledKey = "HuaSideload.healthkit.enabled"
+    // Set only after a HealthKit write actually succeeded on this install. Automatic syncs never
+    // run before that: a signing that LOOKS entitled but cannot use HealthKit would otherwise
+    // crash the app on every health pull.
+    private let healthKitVerifiedKey = "HuaSideload.healthkit.verified"
+    var healthKitVerified: Bool { UserDefaults.standard.bool(forKey: healthKitVerifiedKey) }
+    var healthKitEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: healthKitEnabledKey) }
+        set {
+            guard newValue else {
+                UserDefaults.standard.set(false, forKey: healthKitEnabledKey)
+                objectWillChange.send()
+                return
+            }
+            // Never touch HealthKit without the entitlement: it aborts the app. Name it instead.
+            guard HealthKitWriter.featureAvailable else {
+                healthKitIssue = Self.healthKitEntitlementIssue
+                objectWillChange.send()
+                return
+            }
+            UserDefaults.standard.set(true, forKey: healthKitEnabledKey)
+            objectWillChange.send()
+            Task { await syncToHealthKit(days: 7) }
+        }
+    }
+
+    static let healthKitEntitlementIssue = L("Apple Health needs the HealthKit entitlement — your current signing does not include it. Re-sign with HealthKit to enable this.",
+                                             "Apple Health, HealthKit yetkisi gerektirir — mevcut imzada bu yetki yok. Etkinleştirmek için HealthKit ile yeniden imzalayın.")
     private var faceConfirms: [String: WatchFaceService.ConfirmReport] = [:]
     // The latest WatchfaceConfirm, whatever name the watch used for the face
     private var lastFaceConfirm: WatchFaceService.ConfirmReport?
@@ -126,6 +161,10 @@ final class WatchLink: NSObject, ObservableObject {
     private var session: HuaweiSession!
     let features: [WatchFeature]
     let speaker = WatchSpeaker()
+    // High/low heart-rate alerts for the live stream (local notifications)
+    let heartAlerts = HeartRateAlerts()
+    // Watch → phone file downloads (screenshots)
+    private(set) var fileDownload: HuaweiFileDownload?
     private var bridges: [String: WatchAppBridge] = [:]
 
     // Reconnect and pair again automatically when the connection drops
@@ -170,6 +209,19 @@ final class WatchLink: NSObject, ObservableObject {
         session.onHeartBeats = { [weak self] beats in
             self?.receiveBeats(beats)
         }
+        // Watch → phone files (screenshots): 0x2C announcements are downloaded block by block and
+        // handed to the feature that owns the source package.
+        let download = HuaweiFileDownload(session: session, log: { [weak self] kind, text in self?.append(kind, text()) })
+        download.onFile = { [weak self] source, name, data in
+            guard let self else { return }
+            Task {
+                for feature in self.features { _ = await feature.handleP2PFile(name: name, data: data, from: source) }
+            }
+        }
+        fileDownload = download
+        session.onFileIncoming = { [weak self] tlv in self?.fileDownload?.handleIncoming(tlv) }
+        session.onFileBlock = { [weak self] body in self?.fileDownload?.handleBlock(body) }
+        heartAlerts.log = { [weak self] kind, text in self?.append(kind, text) }
         session.onMusicFileInfo = { [weak self] index, fileName in
             guard let self else { return }
             let meta = self.musicMetadata[fileName] ?? ((fileName as NSString).deletingPathExtension, "")
@@ -186,10 +238,30 @@ final class WatchLink: NSObject, ObservableObject {
             self?.lastInstallStatus = status
             if (0...100).contains(status) { self?.lastInstallPercent = max(self?.lastInstallPercent ?? 0, status) }
         }
+        // Phone-driven services (Phase 2): the watch initiates these over the raw protocol; forward to features.
+        session.onFindPhone = { [weak self] start in
+            guard let self else { return }
+            for feature in self.features { feature.findPhoneRequested(start) }
+        }
+        session.onWeatherCheck = { [weak self] in
+            guard let self else { return }
+            for feature in self.features { feature.weatherRequested() }
+        }
+        session.onWatchRequestedAlarms = { [weak self] in
+            guard let self else { return }
+            for feature in self.features { feature.watchRequestedAlarms() }
+        }
         session.onAppMessageWithIdentity = { [weak self] source, sourceFingerprint, destinationFingerprint, data in
             guard let self else { return }
             if source == NotificationIcon.watchPackage {
                 self.notificationIconMessage(data)
+                return
+            }
+            // The calendar feature speaks a raw P2P module (not a bundled watch app): route by package.
+            if source == CalendarP2P.package || source == CalendarP2P.module || source == ScreenshotFeature.package {
+                for feature in self.features {
+                    Task { _ = await feature.handleP2PData(data, from: source) }
+                }
                 return
             }
             guard let bridge = self.bridge(for: source) else {
@@ -491,6 +563,15 @@ final class WatchLink: NSObject, ObservableObject {
         appInstallStatus = nil
         musicStorage = nil
         servicesAwaitingCharacteristics = 0
+        // The watch's HR stream dies with the session (the BLE session was reset above). Remember that it was
+        // streaming and clear the live display; after the next pairing completes we re-open the stream.
+        resumeHeartRateAfterReconnect = heartStreaming
+        heartStreaming = false
+        heartRate = nil
+        lastRR = nil
+        recentBPM = []
+        // The watch speaker's call (HFP) dies with the connection: end it and give the audio session back.
+        speaker.connectionLost()
         parser.reset()
         session.reset()
     }
@@ -541,6 +622,11 @@ final class WatchLink: NSObject, ObservableObject {
             }
             self.watchUDID = session.watchUDID
             if let udid = session.watchUDID { self.addSecret(udid) }
+            // The HR stream was lost with the session when the connection dropped; re-open it now that we are paired.
+            if self.resumeHeartRateAfterReconnect {
+                self.resumeHeartRateAfterReconnect = false
+                self.setHeartStreaming(true)
+            }
             let environment = ProcessInfo.processInfo.environment
             if environment["HUASIDELOAD_DIAG"] == "1" {
                 Task { await self.runDiagnostics(session) }
@@ -671,35 +757,100 @@ final class WatchLink: NSObject, ObservableObject {
         }
     }
 
-    // When launched from a Mac with HUASIDELOAD_DIAG=1: asks the watch about its audio and music capabilities
+    // When launched from a Mac with HUASIDELOAD_DIAG=1: audio route probe plus the full capability dump
     private func runDiagnostics(_ session: HuaweiSession) async {
         try? await Task.sleep(for: .seconds(4))
         append(.info, "=== DIAGNOSTICS ===")
-        let audio = AVAudioSession.sharedInstance()
-        try? audio.setCategory(.playback)
-        try? audio.setActive(true)
-        for output in audio.currentRoute.outputs {
-            append(.info, "Audio output: \(output.portName) [\(output.portType.rawValue)]")
+        if let reservation = AudioSessionOwnership.shared.acquire() {
+            defer { AudioSessionOwnership.shared.release(reservation) }
+            let audio = AVAudioSession.sharedInstance()
+            try? audio.setCategory(.playback)
+            try? audio.setActive(true)
+            for output in audio.currentRoute.outputs {
+                append(.info, "Audio output: \(output.portName) [\(output.portType.rawValue)]")
+            }
+            for input in audio.availableInputs ?? [] {
+                append(.info, "Audio input: \(input.portName) [\(input.portType.rawValue)]")
+            }
+            if FindPhoneAudioHold.isHolding {
+                // Never deactivate the session the find-phone ring keeps armed.
+                try? audio.setCategory(.playback, mode: .default, options: [.duckOthers])
+                FindPhoneAudioHold.requestReArm("audio diagnostics")
+            } else {
+                try? audio.setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        } else {
+            append(.info, "Audio diagnostics skipped: session busy")
         }
-        for input in audio.availableInputs ?? [] {
-            append(.info, "Audio input: \(input.portName) [\(input.portType.rawValue)]")
-        }
-        try? audio.setActive(false, options: .notifyOthersOnDeactivation)
+        await probeCapabilities(session)
+        append(.info, "=== DIAGNOSTICS DONE ===")
+    }
 
+    // Names for the services we probe, so the dump reads like a feature list instead of raw ids.
+    private static let capabilityServiceNames: [UInt8: String] = [
+        0x01: "DeviceConfig", 0x02: "Notifications", 0x03: "Contacts", 0x07: "HealthData",
+        0x08: "Alarms", 0x0B: "FindPhone", 0x0F: "Weather", 0x18: "GPS",
+        0x19: "HeartRateStream", 0x25: "Music", 0x27: "WatchFace", 0x28: "FileUpload",
+        0x2A: "Apps", 0x34: "P2P", 0x35: "DialType",
+    ]
+
+    // Asks the watch about every known service: which it reports as supported (0x01/0x02), which commands of
+    // each probed service it answers (0x01/0x03), its extended-capability bits (0x01/0x37) and three feature
+    // probes. The log line per service shows queried / reported supported / untested so planning sees exactly
+    // what the physical watch exposes (this decides weather, alarms, contacts, calendar, camera).
+    private func probeCapabilities(_ session: HuaweiSession) async {
+        append(.info, "=== CAPABILITY DUMP ===")
+        var reportedServices: [UInt8] = []
+        do {
+            reportedServices = try await session.supportedServices()
+            append(.info, "Reported services (0x01/0x02): "
+                   + (reportedServices.isEmpty ? "none" : reportedServices.map { String(format: "0x%02X", $0) }.joined(separator: " ")))
+        } catch {
+            append(.error, "Supported services: \(error)")
+        }
+
+        // Command support per service/feature: queried, reported supported, untested.
         let asked: [(service: UInt8, commands: [UInt8])] = [
-            (0x01, [0x35, 0x37, 0x10, 0x3E, 0x3F]),
+            (0x01, [0x02, 0x03, 0x05, 0x08, 0x0A, 0x10, 0x29, 0x2A, 0x35, 0x37, 0x3E, 0x3F]),
+            (0x02, [0x01, 0x06]),
+            (0x03, [0x01, 0x02]),
+            (0x07, [0x01]),
+            (0x08, [0x01]),
+            (0x0B, [0x01]),
+            (0x0F, [0x01]),
+            (0x18, [0x01, 0x02, 0x03, 0x06]),
+            (0x19, [0x01]),
             (0x25, [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0D, 0x0E]),
+            (0x27, [0x01, 0x02, 0x03, 0x0A]),
+            (0x28, [0x02, 0x03, 0x04]),
             (0x2A, [0x01, 0x02, 0x03, 0x06]),
             (0x34, [0x01]),
+            (0x35, [0x01]),
         ]
         do {
             let supported = try await session.supportedCommands(asked)
-            for (service, commands) in supported.sorted(by: { $0.key < $1.key }) {
-                append(.info, String(format: "Servis 0x%02X destekli komutlar: ", service) + commands.map { String(format: "%02X", $0) }.joined(separator: " "))
+            for entry in asked.sorted(by: { $0.service < $1.service }) {
+                let reported = supported[entry.service] ?? []
+                let untested = entry.commands.filter { !reported.contains($0) }
+                let name = Self.capabilityServiceNames[entry.service] ?? "0x\(String(format: "%02X", entry.service))"
+                append(.info, String(format: "%@ (%02X) — queried [%@] supported [%@] untested [%@]",
+                                     name, entry.service,
+                                     entry.commands.map { String(format: "%02X", $0) }.joined(separator: " "),
+                                     reported.map { String(format: "%02X", $0) }.joined(separator: " "),
+                                     untested.map { String(format: "%02X", $0) }.joined(separator: " ")))
             }
         } catch {
             append(.error, "Supported commands: \(error)")
         }
+
+        // Services the watch reports but we do not probe = custom/unknown services, logged as-is.
+        let probed = Set(asked.map(\.service))
+        let unknownReported = reportedServices.filter { !probed.contains($0) }
+        if !unknownReported.isEmpty {
+            append(.info, "Additional reported services not probed: "
+                   + unknownReported.map { String(format: "0x%02X", $0) }.joined(separator: " "))
+        }
+
         do {
             let caps = try await session.expandCapabilities()
             let bits = caps.enumerated().flatMap { byte in (0..<8).compactMap { byte.element & (1 << $0) != 0 ? byte.offset * 8 + $0 : nil } }
@@ -720,7 +871,18 @@ final class WatchLink: NSObject, ObservableObject {
                 append(.error, "\(label): \(error)")
             }
         }
-        append(.info, "=== DIAGNOSTICS DONE ===")
+        append(.info, "=== CAPABILITY DUMP DONE ===")
+    }
+
+    // Log tab: runs the capability dump against the paired watch from the UI, so no Mac launch is needed.
+    func runCapabilityDump() {
+        guard isPaired else {
+            append(.info, L("Capability dump: pair the watch first", "Yetenek dökümü: önce saati eşleştir"))
+            return
+        }
+        run(L("Capability dump", "Yetenek dökümü")) { session in
+            await self.probeCapabilities(session)
+        }
     }
 
     // MARK: - The watch's music player
@@ -1378,11 +1540,72 @@ final class WatchLink: NSObject, ObservableObject {
                 healthSamples = try await session.healthSamples(from: end.addingTimeInterval(-24 * 3600), to: end)
                     .sorted { $0.time < $1.time }
                 healthUpdated = end
+                // Auto-sync only in the foreground: HealthKit may present its consent sheet, which
+                // cannot (and must not) happen from a background BLE wake. The manual sync paths
+                // always run from the UI.
+                if UIApplication.shared.applicationState == .active {
+                    await syncToHealthKit(days: 1, automatic: true)
+                }
             } catch {
                 healthError = "\(error)"
                 append(.error, L("Health data: \(error)", "Sağlık verisi: \(error)"))
             }
             healthLoading = false
+        }
+    }
+
+    // MARK: - Apple Health write-back
+
+    /// Writes the watch's samples into Apple Health (HealthKit). `days` = 1 for the automatic sync
+    /// after every health pull, 7 for the manual backfill — pulled **day by day** so one bad day
+    /// never cancels the rest and each pull stays at the field-proven 24 h size. Existing samples
+    /// are never double-written (HealthKitWriter dedupes by type + start date).
+    func syncToHealthKit(days: Int, automatic: Bool = false) async {
+        guard healthKitEnabled, !isHealthSyncing else { return }
+        // Automatic (post-pull) syncs only after a manual write has succeeded on this install.
+        if automatic, !healthKitVerified { return }
+        guard HealthKitWriter.featureAvailable else {
+            // Self-heal an install that predates the entitlement check (build 22 persisted "on").
+            healthKitIssue = Self.healthKitEntitlementIssue
+            healthKitEnabled = false
+            return
+        }
+        isHealthSyncing = true
+        defer { isHealthSyncing = false }
+        var totalSaved = 0
+        var failures: [String] = []
+        var exercised = false
+        for day in 0..<max(days, 1) {
+            let end = Date().addingTimeInterval(-Double(day) * 86_400)
+            let start = end.addingTimeInterval(-86_400)
+            do {
+                let samples = try await session.healthSamples(from: start, to: end).sorted { $0.time < $1.time }
+                let items = HealthKitMapper.items(from: samples)
+                guard !items.isEmpty else { continue }
+                let (saved, dayFailures) = try await HealthKitWriter.shared.write(items)
+                exercised = true
+                totalSaved += saved
+                failures += dayFailures
+            } catch {
+                failures.append("\(day + 1)d ago: \(error.localizedDescription)")
+            }
+        }
+        healthKitLastSync = Date()
+        if exercised, failures.isEmpty {
+            UserDefaults.standard.set(true, forKey: healthKitVerifiedKey)
+        }
+        if failures.isEmpty {
+            healthKitIssue = nil
+            if totalSaved == 0 {
+                append(.info, L("Apple Health: nothing new to write", "Apple Health: yazılacak yeni veri yok"))
+            } else {
+                append(.success, L("Apple Health: \(totalSaved) samples saved", "Apple Health: \(totalSaved) örnek kaydedildi"))
+            }
+        } else {
+            let detail = failures.joined(separator: "; ")
+            healthKitIssue = detail
+            append(.error, L("Apple Health: \(totalSaved) saved, some failed: \(detail)",
+                             "Apple Health: \(totalSaved) kaydedildi, bazıları başarısız: \(detail)"))
         }
     }
 
@@ -1398,6 +1621,8 @@ final class WatchLink: NSObject, ObservableObject {
             lastRR = nil
             append(.info, L("Live heart rate: asked the watch to start measuring", "Canlı nabız: saatten ölçüme başlamasını istedik"))
         } else {
+            resumeHeartRateAfterReconnect = false
+            heartRate = nil
             append(.info, L("Live heart rate stopped", "Canlı nabız durduruldu"))
         }
     }
@@ -1410,6 +1635,7 @@ final class WatchLink: NSObject, ObservableObject {
             if recentBPM.count > 5 { recentBPM.removeFirst() }
             heartRate = recentBPM.reduce(0, +) / recentBPM.count
             heartBeatCount += 1
+            if let bpm = heartRate { heartAlerts.evaluate(bpm: bpm) }
         }
     }
 
@@ -1546,11 +1772,71 @@ extension WatchLink: WatchFeatureHost {
 
     func showOnMusicScreen(top: String, main: String, playing: Bool, volumePercent: Int) {
         guard isPaired else { return }
-        Task { await session.setMusicInfo(artist: top, title: main, playing: playing, volume: volumePercent * 15 / 100) }
+        let steps = (min(100, max(0, volumePercent)) * 15 + 50) / 100
+        Task { await session.setMusicInfo(artist: top, title: main, playing: playing, volume: steps) }
     }
 
     func log(_ kind: LogKind, _ text: @autoclosure () -> String) {
         append(kind, text())
+    }
+
+    // MARK: - Raw Huawei protocol (phone-driven services)
+
+    func sendCommand(_ service: UInt8, _ command: UInt8, _ tlv: HuaweiTLV) {
+        guard isPaired else { return }
+        session.send(service, command, tlv)
+    }
+
+    func requestCommand(_ service: UInt8, _ command: UInt8, _ tlv: HuaweiTLV, label: String, timeout: Double) async throws -> HuaweiPacket {
+        try await session.request(service, command, tlv, label: label, timeout: timeout)
+    }
+
+    func requestDataSyncConfig(_ tlv: HuaweiTLV, label: String, timeout: Double,
+                               match: @escaping (HuaweiPacket) -> Bool) async throws -> HuaweiPacket {
+        try await session.dataSyncConfig(tlv, label: label, timeout: timeout, match: match)
+    }
+
+    func uploadFile(_ data: [UInt8], name: String, type: UInt8, to addressee: FileUpload.Addressee?,
+                    progress: @escaping (Double) -> Void) async throws {
+        try await session.uploadFile(data, name: name, type: type, to: addressee, progress: progress)
+    }
+
+    /// Waits until the session's upload slot is free (pairing-time uploads like notification icons
+    /// run first); times out silently after `timeout` and lets the caller's own error handling talk.
+    func waitForUploadIdle(timeout: Double) async {
+        await session.waitForUploadIdle(timeout: timeout)
+    }
+
+    // Ping the destination system app, then send a Wear-Engine data frame on its module.
+    func sendP2PCommand(_ data: [UInt8], to destination: String) async -> Bool {
+        await sendP2PData(data, from: CalendarP2P.module, to: destination,
+                          sourceFingerprint: "UniteDeviceManagement",
+                          destinationFingerprint: CalendarP2P.watchFingerprint)
+    }
+
+    func sendP2PData(_ data: [UInt8], from module: String, to destination: String,
+                     sourceFingerprint: String, destinationFingerprint: String) async -> Bool {
+        guard isPaired else { return false }
+        do {
+            // Ping "com.huawei.health" like Gadgetbridge: the reply code proves the target app is
+            // present (0xCA per Gadgetbridge, 0xCD the Wear-Engine variant). Anything else — e.g.
+            // 0xCE app closed / identity mismatch — is a named failure instead of a silent one.
+            let ping = try await session.p2p(kind: P2P.Kind.ping, source: "com.huawei.health", destination: destination,
+                                             timeout: 5)
+            guard let code = ping.code, P2P.Code.appPresent.contains(code) else {
+                append(.info, L("P2P ping to \(destination) answered \(ping.code.map { String(format: "0x%X", $0) } ?? "nothing") — app not reachable",
+                                "\(destination) için P2P ping yanıtı \(ping.code.map { String(format: "0x%X", $0) } ?? "yok") — uygulama erişilemiyor"))
+                return false
+            }
+            _ = try await session.p2p(kind: P2P.Kind.data,
+                                      source: module, destination: destination,
+                                      sourceFingerprint: sourceFingerprint,
+                                      destinationFingerprint: destinationFingerprint,
+                                      data: data, timeout: 5)
+            return true
+        } catch {
+            return false
+        }
     }
 }
 

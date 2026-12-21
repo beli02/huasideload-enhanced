@@ -236,6 +236,7 @@ struct SpotifyPlaybackState: Equatable {
     var progressMs: Int64           // anchor from Spotify at fetch time
     var volume: Int
     var deviceName: String
+    var deviceID: String
     var supportsVolume: Bool
     var activeDevice: Bool
     var nothingPlaying: Bool
@@ -247,7 +248,7 @@ struct SpotifyPlaybackState: Equatable {
     var liked: Int                  // 0 no, 1 yes, -1 unknown
 
     static let empty = SpotifyPlaybackState(isPlaying: false, title: "", artist: "", durationMs: 0,
-                                            progressMs: 0, volume: -1, deviceName: "", supportsVolume: false,
+                                            progressMs: 0, volume: -1, deviceName: "", deviceID: "", supportsVolume: false,
                                             activeDevice: false, nothingPlaying: true, isAd: false,
                                             disallowMask: 0, currentlyPlayingType: "unknown",
                                             trackURI: nil, trackKind: nil, liked: -1)
@@ -273,6 +274,7 @@ struct SpotifySnapshot: Equatable {
     var progressMs: Int64
     var volume: Int
     var deviceName: String
+    var deviceID: String
     var supportsVolume: Bool
     var activeDevice: Bool
     var nothingPlaying: Bool
@@ -291,6 +293,7 @@ struct SpotifySnapshot: Equatable {
             "po": Int(progressMs),
             "vo": volume,
             "dv": deviceName,
+            "di": deviceID,
             "xp": supportsVolume ? 1 : 0,
             "av": activeDevice ? 1 : 0,
             "no": nothingPlaying ? 1 : 0,
@@ -310,6 +313,7 @@ struct SpotifySnapshot: Equatable {
         let title = ProtocolCodec.truncateUTF8(state.title, maxBytes: 180)
         let artist = ProtocolCodec.truncateUTF8(state.artist, maxBytes: 120)
         let device = ProtocolCodec.truncateUTF8(state.deviceName, maxBytes: 60)
+        let deviceID = ProtocolCodec.truncateUTF8(state.deviceID, maxBytes: 80)
         return SpotifySnapshot(
             isPlaying: state.isPlaying && !state.nothingPlaying,
             title: state.nothingPlaying ? "" : title,
@@ -318,6 +322,7 @@ struct SpotifySnapshot: Equatable {
             progressMs: state.nothingPlaying ? 0 : max(0, progressMs),
             volume: state.volume,
             deviceName: device,
+            deviceID: deviceID,
             supportsVolume: state.supportsVolume,
             activeDevice: state.activeDevice,
             nothingPlaying: state.nothingPlaying,
@@ -349,6 +354,7 @@ enum SpotifyPlaybackMapper {
 
         if let device {
             state.deviceName = stringValue(device["name"])
+            state.deviceID = stringValue(device["id"])
             state.volume = intValue(device["volume_percent"]) ?? -1
             state.supportsVolume = boolValue(device["supports_volume"])
             if boolValue(device["is_restricted"]) {
@@ -356,6 +362,7 @@ enum SpotifyPlaybackMapper {
             }
         } else {
             state.volume = -1
+            state.deviceID = ""
             state.supportsVolume = false
         }
 

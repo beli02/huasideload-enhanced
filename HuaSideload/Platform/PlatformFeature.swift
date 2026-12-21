@@ -25,12 +25,16 @@ final class PlatformFeature: WatchFeature {
     let registry: ServiceRegistry
     let router: ServiceRouter
     let spotifyService: SpotifyService
+    let mediaVolumeService: MediaVolumeService
+    let musicBridge: MusicBridge
     private let spotifyAuth: SpotifyAuthManager
     private let identityVerifier: InstalledAppIdentityVerifier
     private var cancellables = Set<AnyCancellable>()
 
     // Generic: handles only messages that carry a "svc" field; legacy hello is left to HelloFeature.
     var watchPackages: [String] { [] }
+    // The watch's built-in Music card is driven from the shared Spotify + iPhone volume services.
+    var ownsMusicScreen: Bool { true }
 
     init() {
         let installed = Self.currentInstalledFingerprints()
@@ -42,7 +46,8 @@ final class PlatformFeature: WatchFeature {
                                              store: tokenStore,
                                              webAuth: SpotifyWebSessionAuthenticator())
         let spotify = SpotifyService(config: spotifyConfig, auth: authManager)
-        let mediaVolume = MediaVolumeService(system: SystemMediaVolume())
+        let volumeSystem = SystemMediaVolume()
+        let mediaVolume = MediaVolumeService(system: volumeSystem)
         let registry = ServiceRegistry(services: [EchoService(), spotify, mediaVolume])
         let router = ServiceRouter(
             registry: registry,
@@ -53,6 +58,14 @@ final class PlatformFeature: WatchFeature {
         self.registry = registry
         self.router = router
         self.spotifyService = spotify
+        self.mediaVolumeService = mediaVolume
+        self.musicBridge = MusicBridge(
+            spotify: spotify,
+            volume: mediaVolume,
+            isServiceEnabled: { [registry] serviceID in
+                registry.isEnabled(serviceID: serviceID)
+            }
+        )
         self.spotifyAuth = authManager
         self.identityVerifier = verifier
     }
@@ -73,6 +86,7 @@ final class PlatformFeature: WatchFeature {
 
     func attach(to host: WatchFeatureHost) {
         self.host = host
+        musicBridge.attach(presenter: self)
         let adapter = PlatformServiceHost(host: host)
         serviceHost = adapter
         router.outbound = self
@@ -100,10 +114,20 @@ final class PlatformFeature: WatchFeature {
 
     func watchPaired() {
         // Requests fetch on demand; there is no phone-side polling timer to start here.
+        musicBridge.watchPaired()
     }
 
     func connectionLost() {
+        musicBridge.connectionLost()
         router.connectionLost()
+    }
+
+    func musicScreenOpened() {
+        musicBridge.musicScreenOpened()
+    }
+
+    func musicButton(_ button: MusicControl.Button?, volume: Int?) {
+        musicBridge.musicButton(button, volume: volume)
     }
 
     func handle(_ message: [String: Any], from package: String) async -> Bool {
@@ -116,6 +140,16 @@ final class PlatformFeature: WatchFeature {
 
     func sections() -> AnyView {
         AnyView(PlatformSettingsView(registry: registry, router: router))
+    }
+}
+
+extension PlatformFeature: MusicCardPresenting {
+    func showMusicCard(top: String, main: String, playing: Bool, volumePercent: Int) {
+        host?.showOnMusicScreen(top: top, main: main, playing: playing, volumePercent: volumePercent)
+    }
+
+    func logMusicCard(_ kind: LogKind, _ text: @autoclosure () -> String) {
+        host?.log(kind, text())
     }
 }
 

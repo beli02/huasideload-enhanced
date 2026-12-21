@@ -16,7 +16,8 @@ import SwiftUI
 // More reliable: the volume panel on the watch changes the iPhone's volume, which the app sees, and the watch never
 // changes it on its own. onVolumeGesture gets a wiggle (down and right back up), a double wiggle, or down to the bottom
 // and up again.
-final class WatchSpeaker: NSObject, ObservableObject, CXProviderDelegate {
+@MainActor
+final class WatchSpeaker: NSObject, ObservableObject, @preconcurrency CXProviderDelegate {
     enum State { case idle, ringing, playing }
 
     @Published private(set) var state: State = .idle
@@ -44,6 +45,7 @@ final class WatchSpeaker: NSObject, ObservableObject, CXProviderDelegate {
 
     private let session = AVAudioSession.sharedInstance()
     private let provider: CXProvider
+    private var audioReservation: UUID?
     private var callID: UUID?
     private var engine: AVAudioEngine?
     private var zeroSince: Date?
@@ -75,7 +77,7 @@ final class WatchSpeaker: NSObject, ObservableObject, CXProviderDelegate {
         config.includesCallsInRecents = false
         provider = CXProvider(configuration: config)
         super.init()
-        provider.setDelegate(self, queue: nil)
+        provider.setDelegate(self, queue: .main)
     }
 
     // Rings the watch; once answered there, the watch speaker plays the iPhone's audio
@@ -85,16 +87,22 @@ final class WatchSpeaker: NSObject, ObservableObject, CXProviderDelegate {
             AVAudioApplication.requestRecordPermission { _ in DispatchQueue.main.async { self.ring() } }
             return
         }
+        guard let reservation = AudioSessionOwnership.shared.acquire() else {
+            return fail(L("Audio session busy. Try again.", "Ses oturumu meşgul. Tekrar deneyin."))
+        }
         do {
             try configureSession()
         } catch {
+            AudioSessionOwnership.shared.release(reservation)
             return fail(L("Could not set up audio: ", "Ses ayarlanamadı: ") + error.localizedDescription)
         }
         guard session.availableInputs?.contains(where: { $0.portType == .bluetoothHFP }) == true else {
+            AudioSessionOwnership.shared.release(reservation)
             return fail(L("The watch is not connected to the iPhone for calls. In the iPhone's Bluetooth settings, tap the watch to connect it.",
                           "Saat aramalar için iPhone'a bağlı değil. iPhone'un Bluetooth ayarlarından saate dokunup bağla."))
         }
         let id = UUID()
+        audioReservation = reservation
         callID = id
         state = .ringing
         status = L("The watch is ringing: answer it on the watch", "Saat çalıyor: saatten aç")
@@ -104,10 +112,10 @@ final class WatchSpeaker: NSObject, ObservableObject, CXProviderDelegate {
         update.hasVideo = false
         provider.reportNewIncomingCall(with: id, update: update) { error in
             DispatchQueue.main.async {
-                guard let error else { return }
-                self.callID = nil
-                self.state = .idle
-                self.fail(L("Could not start the call: ", "Arama başlatılamadı: ") + error.localizedDescription)
+                guard let error, self.callID == id else { return }
+                let message = L("Could not start the call: ", "Arama başlatılamadı: ") + error.localizedDescription
+                self.finish(message)
+                self.fail(message)
             }
         }
     }
@@ -116,6 +124,17 @@ final class WatchSpeaker: NSObject, ObservableObject, CXProviderDelegate {
         guard let id = callID else { return }
         provider.reportCall(with: id, endedAt: Date(), reason: .remoteEnded)
         finish(L("Ended", "Bitti"))
+    }
+
+    // The watch connection was lost (BLE link dropped or the watch's call route disappeared): end any active
+    // call, release the audio reservation and restore the category we took. Safe to call when idle.
+    func connectionLost() {
+        guard state != .idle else { return }
+        if let id = callID {
+            provider.reportCall(with: id, endedAt: Date(), reason: .failed)
+        }
+        finish(state == .playing ? L("Watch connection lost; the call ended", "Saat bağlantısı koptu; görüşme sona erdi")
+                                 : L("Watch connection lost; the call was cancelled", "Saat bağlantısı koptu; görüşme iptal edildi"))
     }
 
     // Don't count mic silence for a while (e.g. while a music app moves playback to this phone)
@@ -131,6 +150,11 @@ final class WatchSpeaker: NSObject, ObservableObject, CXProviderDelegate {
     private func configureSession() throws {
         // mixWithOthers: other apps keep playing, down the same route (to the watch)
         try session.setCategory(.playAndRecord, mode: .default, options: allowHFP.union(.mixWithOthers))
+    }
+
+    // The category the find-phone ring expects (FindPhoneTone.prepare).
+    private func configureRestoreAfterCall() throws {
+        try session.setCategory(.playback, mode: .default, options: [.duckOthers])
     }
 
     // Plays silence: keeps the call's audio route open, the watch only hears the other apps
@@ -168,8 +192,21 @@ final class WatchSpeaker: NSObject, ObservableObject, CXProviderDelegate {
                 let volume = session.outputVolume
                 DispatchQueue.main.async { self?.volumeChanged(to: volume) }
             }
-            routeObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.ignoreMic(for: 3)
+            routeObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.ignoreMic(for: 3)
+                    // Route loss while playing: the HFP output (the watch) is gone. Stop leaving the audio
+                    // session open on a dead route. Only tear down when a device was actually removed and we
+                    // lost every HFP output (a different app just taking the audio doesn't count).
+                    guard self.state == .playing else { return }
+                    let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+                    guard reason == .oldDeviceUnavailable else { return }
+                    let outputs = self.session.currentRoute.outputs.map(\.portType)
+                    if !outputs.contains(.bluetoothHFP) {
+                        self.connectionLost()
+                    }
+                }
             }
             player.scheduleBuffer(silence, at: nil, options: .loops)
             player.play()
@@ -263,6 +300,7 @@ final class WatchSpeaker: NSObject, ObservableObject, CXProviderDelegate {
     }
 
     private func finish(_ text: String) {
+        guard let reservation = audioReservation else { return }
         let wasPlaying = state == .playing
         wiggleTimer?.cancel()
         volumeObservation = nil
@@ -272,9 +310,18 @@ final class WatchSpeaker: NSObject, ObservableObject, CXProviderDelegate {
         engine?.stop()
         engine = nil
         callID = nil
+        if FindPhoneAudioHold.isHolding {
+            // The find-phone ring keeps the shared session armed (D-068): deactivating it here would
+            // kill the next background ring. Restore what we took and hand the session back.
+            try? configureRestoreAfterCall()
+            FindPhoneAudioHold.requestReArm("watch speaker")
+        } else {
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        AudioSessionOwnership.shared.release(reservation)
+        audioReservation = nil
         state = .idle
         status = text
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
         if wasPlaying { onEnded?() }
     }
 
@@ -290,12 +337,17 @@ final class WatchSpeaker: NSObject, ObservableObject, CXProviderDelegate {
     }
 
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
+        guard callID == action.callUUID, audioReservation != nil else {
+            action.fail()
+            return
+        }
+        let id = action.callUUID
         try? configureSession()
         action.fulfill()
         status = L("Answered, opening the audio route…", "Açıldı, ses yolu kuruluyor…")
         // If CallKit does not activate the session (no didActivate), activate it here
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-            guard self.callID != nil, self.state == .ringing else { return }
+            guard self.callID == id, self.state == .ringing else { return }
             do {
                 try self.session.setActive(true)
                 self.startSilence()
@@ -308,6 +360,7 @@ final class WatchSpeaker: NSObject, ObservableObject, CXProviderDelegate {
 
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
         action.fulfill()
+        guard callID == action.callUUID else { return }
         finish(state == .ringing ? L("Not answered", "Açılmadı") : L("Ended", "Bitti"))
     }
 

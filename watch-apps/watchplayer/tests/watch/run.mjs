@@ -1206,7 +1206,7 @@ test('Selection persists across page modules; picker pending play carries target
     }
 });
 
-test('Volume page behavior: selected B stays B, Refresh cancels debounce, readback rejects A', async () => {
+test('Volume page keeps write targets stable and Refresh resolves the current device', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-volume-test-'));
     try {
         fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
@@ -1234,12 +1234,19 @@ test('Volume page behavior: selected B stays B, Refresh cancels debounce, readba
             commandResponse: { ok: 1, d: { di: 'devB', dn: 'Speaker B', vo: 60, xp: 1, la: 0 } },
             commandDelay: 5,
             volstateDelay: 5,
+            volstateError: '',
+            localAvailable: false,
+            localStepResponse: { ok: 0, e: 'disabled' },
             request(svc, op, args, cb) {
                 calls.push({ kind: 'req', svc, op, args });
                 if (op === 'volstate') {
-                    setTimeout(() => cb({ ok: 1, d: Object.assign({}, harness.volstate) }), harness.volstateDelay);
+                    setTimeout(() => cb(harness.volstateError
+                        ? { ok: 0, e: harness.volstateError }
+                        : { ok: 1, d: Object.assign({}, harness.volstate) }), harness.volstateDelay);
                 } else {
-                    setTimeout(() => cb({ ok: 0, e: 'disabled' }), 5);
+                    setTimeout(() => cb(harness.localAvailable
+                        ? { ok: 1, d: { xp: 1, vo: 45 } }
+                        : { ok: 0, e: 'disabled' }), 5);
                 }
             },
             command(svc, op, args, cb) {
@@ -1247,12 +1254,13 @@ test('Volume page behavior: selected B stays B, Refresh cancels debounce, readba
                 if (op === 'vol') {
                     setTimeout(() => cb(harness.commandResponse), harness.commandDelay);
                 } else {
-                    setTimeout(() => cb({ ok: 0, e: 'disabled' }), 5);
+                    setTimeout(() => cb(harness.localStepResponse), 5);
                 }
             }
         };
         globalThis.__volumeHarness = harness;
         const mod = await import(pathToFileURL(path.join(dir, 'pages/volume/volume.js')).href + '?v=' + Date.now());
+        const { default: selection } = await import(pathToFileURL(path.join(dir, 'pages/volume/stub-selection.js')).href);
         const vm = Object.assign({}, mod.default, mod.default.data);
         vm.$refs = { volumeSlider: { rotation() {} } };
         try {
@@ -1297,7 +1305,10 @@ test('Volume page behavior: selected B stays B, Refresh cancels debounce, readba
             vm.onVolumeChange({ value: 45 });
             await wait(350);
             assert.equal(vm.volumeText, '--', 'unverified level must not show a substituted value');
-            assert.ok(vm.hint.indexOf('Level unverified') >= 0, 'unverified hint must be visible');
+            assert.equal(vm.stateTitle, 'Level unverified');
+            assert.equal(vm.showState, true, 'the state panel exposes Refresh');
+            assert.equal(vm.showControls, false);
+            assert.equal(vm.sliderDisabled, true);
             assert.equal(calls.filter(c => c.kind === 'cmd' && c.op === 'vol').length, putsBefore + 1,
                 'exactly one PUT for the accepted write');
             await wait(160);
@@ -1308,6 +1319,50 @@ test('Volume page behavior: selected B stays B, Refresh cancels debounce, readba
             const refreshState = calls.filter(c => c.op === 'volstate').slice(-1)[0];
             assert.deepEqual(refreshState.args, { d: 'devB' }, 'refresh must target the same resolved device');
             assert.equal(vm.volumeText, '45%', 'refresh readback should replace unverified level');
+
+            selection.deviceId = '';
+            selection.deviceName = '';
+            harness.volstateDelay = 5;
+            harness.volstate = { di: 'devA', dn: 'Speaker A', vo: 32, xp: 1 };
+            vm.onShow();
+            await waitFor(() => vm.spotifyDeviceId === 'devA', 500, 'Auto resolves active A on entry');
+            assert.deepEqual(calls.filter(c => c.op === 'volstate').at(-1).args, {});
+
+            harness.commandResponse = { ok: 1, d: { di: 'devA', uv: 1, vo: -1 } };
+            harness.volstateError = 'nodevice';
+            vm.onVolumeChange({ value: 38 });
+            await waitFor(() => vm.stateTitle === 'Level unverified' && vm.stateHint === 'Tap Refresh',
+                800, 'failed readback leaves the Refresh panel visible');
+            assert.deepEqual(calls.filter(c => c.op === 'volstate').at(-1).args, { d: 'devA' });
+            assert.equal(vm.showState, true);
+            assert.equal(vm.showControls, false);
+            vm.onVolumeChange({ value: 42 });
+            assert.equal(vm.volumeTimer, null, 'unverified input cannot schedule another write');
+
+            harness.volstateError = '';
+            harness.volstate = { di: 'devB', dn: 'Speaker B', vo: 54, xp: 1 };
+            vm.doRefresh();
+            await waitFor(() => vm.spotifyDeviceId === 'devB', 500, 'manual Refresh resolves newly active B');
+            assert.deepEqual(calls.filter(c => c.op === 'volstate').at(-1).args, {});
+            assert.equal(vm.volumeText, '54%');
+            assert.equal(vm.sliderDisabled, false);
+
+            harness.localAvailable = true;
+            const requestsBeforeRefresh = calls.length;
+            vm.doRefresh();
+            assert.deepEqual(calls.slice(requestsBeforeRefresh, requestsBeforeRefresh + 2)
+                .map(c => [c.svc, c.op]), [['mv', 'state'], ['sp', 'volstate']]);
+            await waitFor(() => vm.localShown, 500, 'local volume is available');
+            harness.localStepResponse = { ok: 1, d: { ap: 1, bf: 30, rq: 24, af: 25 } };
+            vm.localDown();
+            vm.localDown();
+            assert.equal(vm.localText, 'Lowering...');
+            await waitFor(() => !vm.localBusy, 500, 'down response returns');
+            assert.equal(vm.localText, 'iPhone 30% -> 25%');
+            vm.localUp();
+            await waitFor(() => !vm.localBusy, 500, 'up response returns');
+            assert.deepEqual(calls.filter(c => c.svc === 'mv' && c.op === 'step').map(c => c.args),
+                             [{ d: -1 }, { d: 1 }]);
         } finally {
             vm.onDestroy();
             delete globalThis.__volumeHarness;
@@ -1376,31 +1431,63 @@ test('Seek slider is wide and debounced; volume view owns crown focus', async ()
     assert.ok(volumeJs.includes("rotation({ focus: true })") && volumeJs.includes("rotation({ focus: false })"),
         'volume view must request and release crown focus');
     assert.ok(volumeJs.includes("companion.command('sp', 'vol'"), 'volume view must use the existing vol command');
-    assert.ok(volumeJs.includes("'volstate'") && volumeJs.includes('var targetId = this.spotifyDeviceId || selection.deviceId;') && volumeJs.includes('var args = targetId ? { d: targetId } : {};'),
-        'volume capability must be read for the selected Connect device');
-    assert.ok(volumeJs.includes('handleUnverified') && volumeJs.includes('uv') && volumeJs.includes("Level unverified"),
-        'accepted PUT with unavailable readback must show unverified and refresh the same device');
-    assert.ok(/handleUnverified\([^)]*\)[^}]*readVolumeState\(\)/s.test(volumeJs),
-        'unverified readback must refresh via volstate, never repeat the PUT');
+    assert.match(volumeHml, /show="{{showState}}"[\s\S]*onclick="doRefresh"/,
+        'volume recovery state panel must contain Refresh');
     assert.ok(volumeJs.includes('latchRejectedDevice') && !volumeJs.includes('setNoVol') && !volumeJs.includes('noVol'),
         'watch must not keep a persistent volume short circuit; phone owns the latch');
     assert.ok(volumeJs.includes('var targetId = this.spotifyDeviceId;') && volumeJs.includes('args = { v: next, d: targetId }'),
         'volume writes must use the resolved Connect device id');
     assert.ok(volumeJs.includes('result.d.di') && volumeJs.includes('Volume device changed'),
         'volume readback must reject another device id');
-    assert.ok(volumeJs.includes('doRefresh()') && /doRefresh\(\)\s*\{[^}]*clearTimers\(\)[^}]*epoch \+= 1/s.test(volumeJs),
-        'Refresh must cancel pending volume input and invalidate in-flight replies');
     assert.ok(volumeJs.includes("companion.command('mv', 'step'"), 'local action must use the separate mv service');
-    assert.ok(volumeJs.includes('readLocalState') && volumeJs.includes('localStep'),
-        'local iPhone volume step must be explicit and separate from Spotify');
     assert.ok(volumeJs.includes('this.epoch += 1') && volumeJs.includes('that.epoch !== token'),
         'stale volume replies after exit must be ignored');
     assert.ok(volumeJs.includes('clearTimers') && volumeJs.includes('releaseCrown'),
         'a latched rejection must stop queued writes and release crown focus');
-    assert.ok(volumeHml.includes('localDown') && volumeHml.includes('localUp'),
-        'local debug step buttons must be distinct');
+    const volumeCss = fs.readFileSync(path.join(root, 'entry/src/main/js/default/pages/volume/volume.css'), 'utf8');
+    assert.match(volumeHml, /onclick="localDown"/);
+    assert.match(volumeHml, /onclick="localUp"/);
+    assert.match(volumeHml, /onclick="localDown"[\s\S]*onclick="localUp"/);
+    assert.match(volumeCss, /\.localbtn\s*\{[^}]*width: 172px;[^}]*height: 76px;/);
     assert.ok(volumeJs.includes('setTimeout(function ()') && volumeJs.includes('320'),
         'rapid crown changes must be coalesced');
+});
+
+test('Player local volume, crown focus and swipe navigation', async () => {
+    const base = path.join(root, 'entry/src/main/js/default/pages');
+    const playerHml = fs.readFileSync(path.join(base, 'player/player.hml'), 'utf8');
+    const playerJs = fs.readFileSync(path.join(base, 'player/player.js'), 'utf8');
+    assert.match(playerHml, /onswipe="onSwipe"/);
+    assert.match(playerHml, /ref="localVolumeSlider"/);
+    assert.match(playerHml, /onLocalVolumeChange/);
+    assert.match(playerHml, /onclick="focusLocalVolume"/);
+    assert.match(playerHml, /onclick="focusSeek"/);
+    assert.ok(playerJs.includes("companion.request('mv', 'state'"));
+    assert.ok(playerJs.includes("companion.command('mv', 'set'"));
+    assert.ok(playerJs.includes('slider.rotation({ focus: true })'));
+    assert.ok(playerJs.includes("event.direction === 'right'") && playerJs.includes('app.terminate()'));
+    assert.ok(playerJs.includes('focusSeek'));
+
+    const pages = {
+        player: 'app.terminate()',
+        volume: 'goBack()',
+        library: 'goBack()',
+        liked: 'goBack()',
+        albums: 'goBack()',
+        album: 'goAlbums()',
+        playlists: 'goBack()',
+        playlist: 'goLists()',
+        devices: 'goBack()'
+    };
+    for (const [page, action] of Object.entries(pages)) {
+        const hml = fs.readFileSync(path.join(base, page, page + '.hml'), 'utf8');
+        const js = fs.readFileSync(path.join(base, page, page + '.js'), 'utf8');
+        assert.match(hml, /onswipe="onSwipe"/, page + ' must bind swipe');
+        assert.ok(js.includes("event.direction === 'right'"), page + ' must check swipe direction');
+        assert.ok(js.includes(action), page + ' must perform ' + action + ' on right swipe');
+    }
+    const volumeCss = fs.readFileSync(path.join(base, 'volume/volume.css'), 'utf8');
+    assert.match(volumeCss, /\.backbtn\s*\{[^}]*width:\s*124px;[^}]*height:\s*56px;/);
 });
 
 test('Snapshot exposes volume and seek restrictions; seek preview clamps to duration', async () => {

@@ -11,38 +11,38 @@
 
 .topbar {
   width: 376px;
-  height: 44px;
+  height: 56px;
   flex-direction: row;
   align-items: center;
   margin-top: 10px;
 }
 
 .backbtn {
-  width: 96px;
-  height: 44px;
-  border-radius: 14px;
+  width: 124px;
+  height: 56px;
+  border-radius: 18px;
   background-color: #1c1c1c;
   justify-content: center;
   align-items: center;
 }
 
 .smallbtn {
-  width: 88px;
-  height: 30px;
-  font-size: 16px;
+  width: 108px;
+  height: 34px;
+  font-size: 18px;
   color: #ffffff;
   text-align: center;
 }
 
 .gap8 {
   width: 8px;
-  height: 44px;
+  height: 56px;
 }
 
 .title {
-  width: 272px;
-  height: 44px;
-  font-size: 22px;
+  width: 244px;
+  height: 56px;
+  font-size: 23px;
   color: #ffffff;
   text-align: left;
 }
@@ -97,40 +97,33 @@
 
 .localblock {
   width: 376px;
-  height: 92px;
+  height: 116px;
   flex-direction: column;
   align-items: center;
   margin-top: 4px;
 }
 
-.localtitle {
-  width: 376px;
-  height: 22px;
-  font-size: 14px;
-  color: #8a8a8a;
-  text-align: center;
-}
-
 .localrow {
-  width: 376px;
-  height: 52px;
+  width: 352px;
+  height: 76px;
   flex-direction: row;
-  align-items: center;
   justify-content: center;
-  margin-top: 2px;
+  align-items: center;
 }
 
 .localbtn {
-  width: 184px;
-  height: 52px;
+  width: 172px;
+  height: 76px;
   border-radius: 14px;
   background-color: #1c1c1c;
   justify-content: center;
   align-items: center;
+  margin-left: 4px;
+  margin-right: 4px;
 }
 
 .locallabel {
-  width: 176px;
+  width: 328px;
   height: 30px;
   font-size: 18px;
   color: #ffffff;
@@ -139,15 +132,16 @@
 
 .localfoot {
   width: 376px;
-  height: 18px;
-  font-size: 13px;
+  height: 36px;
+  font-size: 16px;
   color: #8a8a8a;
   text-align: center;
+  margin-top: 4px;
 }
 
 .statepanel {
   width: 376px;
-  height: 300px;
+  height: 250px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
