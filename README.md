@@ -1,20 +1,10 @@
-<p align="center"><img src="docs/icon.png" width="128" alt="HuaSideload Enhanced icon"></p>
+<p align="center"><img src="docs/icon.png" width="128" alt="HuaSideload icon"></p>
 
-<h1 align="center">HuaSideload Enhanced</h1>
+<h1 align="center">HuaSideload</h1>
 
 <p align="center"><b>Install custom watch faces, your own apps and music on Huawei watches from an iPhone.</b><br>No Android phone needed.</p>
 
-<p align="center">An enhanced fork of <b>HuaSideload</b> by <b>Burak Arslan</b> ·
-<a href="https://github.com/burak4arslan/huawei-watch-sideload-ios">original project</a> · AGPL-3.0</p>
-
-<p align="center">▶ <a href="https://youtu.be/za6RO3lPc5c">The story behind this project</a> (YouTube, 10 min, in Turkish and English — by the original author)</p>
-
-> **Attribution.** This repository is a modified version of **HuaSideload** by
-> **[Burak Arslan](https://github.com/burak4arslan)** (AGPL-3.0). It stays a GitHub fork of
-> [`burak4arslan/huawei-watch-sideload-ios`](https://github.com/burak4arslan/huawei-watch-sideload-ios): his history,
-> authorship and copyright notices are untouched, and the license is unchanged. The "Enhanced" name marks this as a
-> derivative, not a replacement or an endorsed release — see [`NOTICE.md`](NOTICE.md) for the full modification notice
-> and [What Enhanced adds](#what-enhanced-adds) for the differences.
+<p align="center">▶ <a href="https://youtu.be/za6RO3lPc5c">The story behind this project</a> (YouTube, 10 min, in Turkish and English)</p>
 
 Huawei Health on iPhone can pair with a Huawei watch, but it cannot install custom watch faces, third-party watch
 apps or music; Huawei only allows that from Android phones. **HuaSideload** is an iOS app that talks
@@ -23,6 +13,33 @@ watch faces** (any `.hwt`), **installs your own watch apps** (signed HarmonyOS/O
 the included tools), **uploads music** to the watch's player, gives your watch apps a JSON message channel to the iPhone, and
 **plays the iPhone's audio on the watch speaker** (with a call trick). Three ready-made games (Dino, Flappy, Snake)
 and two watch faces are included.
+
+## ⚡ HuaSideload Enhanced — this fork
+
+**This repository is a modified version of HuaSideload by [Burak Arslan](https://github.com/burak4arslan)**
+([original project](https://github.com/burak4arslan/huawei-watch-sideload-ios), AGPL-3.0). His app, his README, his
+history and his license are untouched — everything below this section is his, everything this fork adds is listed
+here. It is a derivative, not an endorsed release, and not affiliated with him or Huawei;
+see [`NOTICE.md`](NOTICE.md) for the full AGPL-3.0 §5 modification notice.
+
+Everything above, plus (each decision is in [`docs/DECISIONS.md`](docs/DECISIONS.md), built on a **Watch Fit 4** with an iPhone):
+
+- **Phone-side watch services.** Find Phone, Find Watch, weather with the full field set, alarms, contacts and
+  calendar — answered by the iPhone app itself, so they work without Huawei Health.
+- **Music card + Spotify.** The watch's music card is driven from the iPhone, and **WatchPlayer**, a companion watch
+  app with a portrait Spotify Now Playing / Library UI, lives in its own repository:
+  **[beli02/watchplayer](https://github.com/beli02/watchplayer)**. The watch app and this iPhone app are useless
+  without each other: WatchPlayer draws the UI and sends commands, HuaSideload holds the Spotify session, the
+  protocol bridge and the signing pipeline.
+- **Heart-rate alerts.** High/low crossings detected on the live stream, delivered as local notifications, with
+  thresholds in the Live heart rate section.
+- **Screenshots from the watch.** Watch-triggered capture, the watch→phone file-download transport, saved to Photos
+  and to a Files-visible Screenshots folder, shown as thumbnails in the app.
+- **Health.** Live heart rate, 24-hour heart rate and blood oxygen, steps/calories/distance, plus an optional
+  HealthKit write-back.
+- **Watch faces and firmware research.** `.hwt` install/uninstall, the photo watch face editor, the HarmonyOS
+  signature/UDID work, and [`docs/research/`](docs/research/) — including the current
+  [HarmonyOS 6.1 finding](docs/research/fit4-firmware-6.1.md) (watch-face uploads break; do not update yet).
 
 > **Huawei Health:** two ways, pick one:
 > - **With Huawei Health:** set the watch up once with Huawei Health as usual. After that HuaSideload pairs with the
@@ -40,25 +57,6 @@ implementation. The app UI is available in **English, Turkish, Spanish, Catalan,
 > 🛠 **Building your own watch apps or features?** Everything for developers is in the
 > **[developer guide](docs/DEVELOPMENT.md)**: signing, the sample app, the games, messaging with the phone,
 > watch app pitfalls and how the protocol works.
-
----
-
-## What Enhanced adds
-
-Everything the original does, plus (all of it documented in [`docs/DECISIONS.md`](docs/DECISIONS.md)):
-
-- **Phone-side watch services** the iOS companion answers itself: Find Phone, Find Watch, weather (full field set),
-  alarms, contacts and calendar.
-- **Music card and a Spotify remote**: the watch's music card is driven from the iPhone, and the bundled
-  **WatchPlayer** watch app gives the Fit 4 a Now Playing / Library Spotify UI.
-- **Heart-rate alerts**: a crossing detector with cooldown and noise bounds, delivered as local notifications.
-- **Screenshots**: watch-triggered capture, the watch→phone file-download transport, saved to Photos and a
-  Files-visible Screenshots folder.
-- **Health data**: live heart rate, 24-hour heart-rate/blood-oxygen and steps, with an optional HealthKit write-back.
-- **Watch faces**: `.hwt` install/uninstall, the photo watch face editor, plus the signature/UDID research for
-  HarmonyOS 6.x.
-- **Research notes** in [`docs/research/`](docs/research/), including the current
-  [HarmonyOS 6.1 firmware finding](docs/research/fit4-firmware-6.1.md) (watch-face uploads break; do not update yet).
 
 ---
 
@@ -274,10 +272,6 @@ Please report how it goes on your watch.
 
 ## 6. Credits and license
 
-- **Original project and author:** [HuaSideload](https://github.com/burak4arslan/huawei-watch-sideload-ios) by
-  **[Burak Arslan](https://github.com/burak4arslan)** — the pairing, install, watch-app, music and protocol core of
-  this app, and the UI it ships with, are his work. This repository is a modified version of it; see
-  [`NOTICE.md`](NOTICE.md) for the modification notice, the baseline commit and the list of changes.
 - The Huawei protocol was ported to Swift from the Huawei support in [Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) (AGPL-3.0); therefore this project is licensed under **AGPL-3.0** as well (`LICENSE`).
 - The watch-side install rules were found by reading OpenHarmony's `appexecfwk_lite` and `security_appverify` sources (Apache-2.0).
 - The games are fan-made tributes and are not affiliated with the original games or their owners: Dino follows Chrome's offline dinosaur game, Flappy is inspired by Flappy Bird, Snake by the classic Nokia game. All their images are drawn by the scripts in this repository.

@@ -27,6 +27,10 @@ IN_BIN="$ROOT/build/out/unsigned.bin"
 OUT_BIN="${WATCHPLAYER_OUT_BIN:-$ROOT/WatchPlayer.bin}"
 JAR="${HAP_SIGN_JAR:-$HOME/.local/opt/harmonyos/command-line-tools/sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar}"
 CHECKER="${HUASIDELOAD_REPO:-$(cd "$ROOT/../.." && pwd)}/tools/check-watch-bin.py"
+# Standalone checkout of this repository: the checker is vendored locally.
+if [ ! -f "$CHECKER" ] && [ -f "$ROOT/tools/check-watch-bin.py" ]; then
+    CHECKER="$ROOT/tools/check-watch-bin.py"
+fi
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
 

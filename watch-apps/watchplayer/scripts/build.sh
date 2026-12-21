@@ -13,6 +13,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 IPHONE_REPO="${HUASIDELOAD_REPO:-$(cd "$ROOT/../.." && pwd)}"
+# Standalone checkout of this repository: the builder tools are vendored locally.
+if [ ! -f "$IPHONE_REPO/tools/build-watch-app.sh" ] && [ -f "$ROOT/tools/build-watch-app.sh" ]; then
+    IPHONE_REPO="$ROOT"
+fi
 SDK="${OHOS_SDK:-$HOME/.local/opt/harmonyos/command-line-tools/sdk/default/openharmony}"
 NODE="${NODE16:-$HOME/.local/opt/harmonyos/command-line-tools/tool/node/bin/node}"
 PHONE_PACKAGE="${HUASIDELOAD_PHONE_PACKAGE:-com.example.huasideload}"

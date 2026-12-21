@@ -1,5 +1,15 @@
 # WatchPlayer — Spotify remote for Huawei Watch Fit 4
 
+**WatchPlayer is the watch half of [HuaSideload Enhanced](https://github.com/beli02/huasideload-enhanced).**
+It draws the Spotify UI on the watch and sends commands; the iPhone app holds the Spotify session, the Huawei
+protocol bridge, the signing pipeline and the bundled watch-app installer. *Neither does anything useful on its own:*
+install this app **through HuaSideload Enhanced**, and keep the phone app connected.
+
+- iPhone companion (required): <https://github.com/beli02/huasideload-enhanced>
+- Watch app (this repository): <https://github.com/beli02/watchplayer>
+- License: AGPL-3.0, same as the companion (`LICENSE`). Derived from HuaSideload by
+  [Burak Arslan](https://github.com/burak4arslan); see the companion's `NOTICE.md`.
+
 Bundle name: **`com.vesstra.watchplayer`**. Lite Wearable (JS FA: HML/CSS/JS),
 reusing the verified HuaSideload bridge (`common/bridge.js`), the hardened
 `common/companion.js` SDK, the existing signing key/certificate/profile and the
@@ -65,13 +75,14 @@ keep them in the local project's `signing/` folder (or point
 
 ## Build and sign (existing pipeline)
 
-From this directory, with the local Huawei signing materials available:
+The builder is vendored in `tools/`, so this repository builds on its own. From this directory, with the local
+Huawei signing materials available:
 
 ```bash
 WATCHPLAYER_SIGNING_DIR=/path/to/HuaweiWatchSideloading/signing ./scripts/build.sh
 ```
 
-`scripts/build.sh` invokes `huawei-watch-sideload-ios/tools/build-watch-app.sh`
+`scripts/build.sh` invokes `tools/build-watch-app.sh`
 (the verified legacy Lite Wearable builder: ace-loader + restool + haptobin)
 and then `scripts/sign.sh`, which uses `hap-sign-tool.jar` and validates with
 `tools/check-watch-bin.py`. Outputs `WatchPlayer.bin` (signed; keep private,

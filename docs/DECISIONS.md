@@ -710,3 +710,13 @@ now names the upstream. Attribution follows AGPL-3.0 §5 and ordinary derivative
 - The in-app display name stays `HuaSideload` for now: changing it would only relabel the binary,
   not the attribution, and it would cost a project regeneration plus a rebuild. Revisit together
   with the bundle ID if the app is ever distributed separately.
+
+**D-082 (2026-12-22) — WatchPlayer has its own repository, cross-linked with HuaSideload Enhanced.**
+`beli02/watchplayer` is the home of the watch app (its own README, AGPL `LICENSE`, vendored
+`tools/build-watch-app.sh` + `check-watch-bin.py` so it builds standalone). The monorepo keeps its
+copy under `watch-apps/watchplayer/` because the iPhone app bundles the signed app; history is shared
+via `git subtree split --prefix=watch-apps/watchplayer`. Both READMEs say plainly that the watch app
+and the iPhone app are useless apart: WatchPlayer draws the UI and sends commands, HuaSideload holds
+the Spotify session, the protocol bridge, the signing pipeline and the installer. The README of the
+iPhone app keeps Burak Arslan's text untouched and puts this fork's additions in one block directly
+below his first paragraph; attribution lives there and in `NOTICE.md`.
