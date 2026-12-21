@@ -1,0 +1,10 @@
+# Signed watch apps contain the watch UDID and your developer certificate — never commit them
+*.bin
+build/
+# Signing materials stay local
+signing/
+*.p12
+*.p7b
+*.cer
+*.csr
+keystore-password.txt
