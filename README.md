@@ -1,55 +1,63 @@
-<p align="center"><img src="docs/icon.png" width="128" alt="HuaSideload icon"></p>
+<p align="center"><img src="docs/icon.png" width="128" alt="HuaSideload Enhanced icon"></p>
 
-<h1 align="center">HuaSideload</h1>
+<h1 align="center">HuaSideload Enhanced</h1>
 
-<p align="center"><b>Install custom watch faces, your own apps and music on Huawei watches from an iPhone.</b><br>No Android phone needed.</p>
+<p align="center"><b>Watch faces, your own watch apps, music and phone services on a Huawei watch — from an iPhone.</b><br>Built and tested on the Huawei Watch Fit 4.</p>
 
-<p align="center">▶ <a href="https://youtu.be/za6RO3lPc5c">The story behind this project</a> (YouTube, 10 min, in Turkish and English)</p>
+<p align="center">Fork of <a href="https://github.com/burak4arslan/huawei-watch-sideload-ios">HuaSideload</a> by <a href="https://github.com/burak4arslan">Burak Arslan</a> · AGPL-3.0 · <a href="NOTICE.md">modification notice</a></p>
 
-Huawei Health on iPhone can pair with a Huawei watch, but it cannot install custom watch faces, third-party watch
-apps or music; Huawei only allows that from Android phones. **HuaSideload** is an iOS app that talks
-to Huawei *lite wearable* watches directly over Bluetooth LE: it pairs with the watch, **installs custom
-watch faces** (any `.hwt`), **installs your own watch apps** (signed HarmonyOS/OpenHarmony lite JS apps, built with
-the included tools), **uploads music** to the watch's player, gives your watch apps a JSON message channel to the iPhone, and
-**plays the iPhone's audio on the watch speaker** (with a call trick). Three ready-made games (Dino, Flappy, Snake)
-and two watch faces are included.
+<p align="center">▶ <a href="https://youtu.be/za6RO3lPc5c">The story behind the original project</a> (YouTube, 10 min, Turkish and English — by Burak Arslan)</p>
 
-## ⚡ HuaSideload Enhanced — this fork
+**An iPhone app that talks to a Huawei watch directly over Bluetooth LE, without Huawei Health in the way.**
+Huawei Health on iOS pairs with the watch but cannot put anything on it — Huawei only allows that from Android.
+This app does it from the iPhone: it pairs with the watch itself (HiChain, keys in the Keychain), then installs
+**custom watch faces** (any `.hwt`), installs **your own watch apps** (signed lite-wearable JS apps, built with the
+included tools), **uploads music** to the watch's player, gives watch apps a **JSON message channel** to the iPhone,
+and can **play the iPhone's audio on the watch speaker** through the call channel. The watch protocol is a Swift port
+of [Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge)'s Huawei support, so the license is AGPL-3.0.
 
-**This repository is a modified version of HuaSideload by [Burak Arslan](https://github.com/burak4arslan)**
-([original project](https://github.com/burak4arslan/huawei-watch-sideload-ios), AGPL-3.0). His app, his README, his
-history and his license are untouched — everything below this section is his, everything this fork adds is listed
-here. It is a derivative, not an endorsed release, and not affiliated with him or Huawei;
-see [`NOTICE.md`](NOTICE.md) for the full AGPL-3.0 §5 modification notice.
+Set the watch up once with Huawei Health, then pair it here with **Send setup after pairing** off; a factory-reset
+watch can also be set up by this app alone (empty account ID). Never mix the two — a wrong account ID can make the
+watch reset itself. Details in [section 3](#3-install-the-iphone-app-and-pair-the-watch).
 
-Everything above, plus (each decision is in [`docs/DECISIONS.md`](docs/DECISIONS.md), built on a **Watch Fit 4** with an iPhone):
+## Tested on this watch
+
+| | |
+|---|---|
+| Watch | **HUAWEI WATCH FIT 4** (`Seiya-B19F`), Lite Wearable, 408×480 rectangular |
+| Watch firmware | **HarmonyOS 6.0.0.23** — **do not update to 6.1 yet**: it removes the unsigned watch-face install path and cannot be rolled back ([research](docs/research/fit4-firmware-6.1.md)) |
+| iPhone app | HuaSideload Enhanced **1.5.3, build 27** |
+| Connection | BLE + HiChain, background reconnect; Huawei Health used only for the first setup |
+
+## What this fork adds
+
+Everything the original does, plus — each item has its decision record in [`docs/DECISIONS.md`](docs/DECISIONS.md):
 
 - **Phone-side watch services.** Find Phone, Find Watch, weather with the full field set, alarms, contacts and
-  calendar — answered by the iPhone app itself, so they work without Huawei Health.
-- **Music card + Spotify.** The watch's music card is driven from the iPhone, and **WatchPlayer**, a companion watch
-  app with a portrait Spotify Now Playing / Library UI, lives in its own repository:
-  **[beli02/watchplayer](https://github.com/beli02/watchplayer)**. The watch app and this iPhone app are useless
-  without each other: WatchPlayer draws the UI and sends commands, HuaSideload holds the Spotify session, the
-  protocol bridge and the signing pipeline.
+  calendar, answered by the iPhone app itself instead of Huawei Health.
+- **Music card + Spotify.** The watch's music card is driven from the iPhone, and **WatchPlayer** — a companion
+  watch app with a portrait Spotify Now Playing / Library UI — has its own repository:
+  **[beli02/watchplayer](https://github.com/beli02/watchplayer)**. The two are useless apart: WatchPlayer draws the
+  UI and sends commands, this app holds the Spotify session, the protocol bridge and the signing pipeline.
 - **Heart-rate alerts.** High/low crossings detected on the live stream, delivered as local notifications, with
   thresholds in the Live heart rate section.
-- **Screenshots from the watch.** Watch-triggered capture, the watch→phone file-download transport, saved to Photos
-  and to a Files-visible Screenshots folder, shown as thumbnails in the app.
 - **Health.** Live heart rate, 24-hour heart rate and blood oxygen, steps/calories/distance, plus an optional
   HealthKit write-back.
-- **Watch faces and firmware research.** `.hwt` install/uninstall, the photo watch face editor, the HarmonyOS
-  signature/UDID work, and [`docs/research/`](docs/research/) — including the current
-  [HarmonyOS 6.1 finding](docs/research/fit4-firmware-6.1.md) (watch-face uploads break; do not update yet).
+- **Watch faces and firmware research.** `.hwt` install/uninstall, the photo watch face editor with a round crop, the
+  HarmonyOS signature and developer-UDID work, and [`docs/research/`](docs/research/).
+- **Screenshots from the watch.** Capture, the watch→phone file transport, saved to Photos and to a Files-visible
+  Screenshots folder. ⚠️ **Known broken on this build**: the watch never streams the image — the cause (the wake-app
+  P2P request we don't answer) and the fix plan are written up in [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
-> **Huawei Health:** two ways, pick one:
-> - **With Huawei Health:** set the watch up once with Huawei Health as usual. After that HuaSideload pairs with the
->   watch on its own; leave **Send setup after pairing** off.
-> - **Without Huawei Health:** a new or factory-reset watch can be set up by HuaSideload alone: turn on **Send setup
->   after pairing** (Watch tab), leave the account ID empty and pair. Tested on a GT 3 SE. The watch then belongs to
->   no Huawei account; pairing it with Huawei Health later resets it.
->
-> Don't mix the two: on a watch set up with Huawei Health, the setup with an empty or wrong account ID can make the
-> watch reset itself. Not a big loss usually, you just set it up with Huawei Health again, but double-check the ID first.
+Findings from the Fit 4 worth knowing before you start (all evidenced in [`docs/research/`](docs/research/)): it does
+not advertise the 0x2C file-download or 0x37 services yet still uses some of them; it never acknowledges the
+0x25/0x02 music push (fire-and-forget matches Gadgetbridge); HarmonyOS 6.1 breaks custom watch-face installs with no
+rollback path.
+
+> **The manual below is Burak Arslan's original README**, kept as he wrote it — sections 1–6 cover requirements,
+> pairing, watch apps and faces, troubleshooting and credits.
+
+---
 
 The Huawei protocol is a Swift port of [Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge)'s
 implementation. The app UI is available in **English, Turkish, Spanish, Catalan, German, French, Portuguese, Russian and Simplified Chinese** (globe menu, top right).
