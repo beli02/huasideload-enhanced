@@ -968,7 +968,8 @@ The log should show a nonzero `probe` chosen value and a real step.
 ### Repository
 
 - Local fork checkout: `/Users/kserdi/Documents/HuaweiWatchSideloading/huawei-watch-sideload-ios`
-- `origin`: `git@github.com:beli02/huawei-watch-sideload-ios.git`
+- `origin`: `git@github.com:beli02/huasideload-enhanced.git` (renamed 2026-12-21 from
+  `huawei-watch-sideload-ios`; GitHub redirects the old name — see D-081)
 - `upstream`: `git@github.com:Burak4Arslan/huawei-watch-sideload-ios.git`
 - Branch: `platform`
 - Base commit: `1912ec2a214d0985302c9600698b5af0108450df`

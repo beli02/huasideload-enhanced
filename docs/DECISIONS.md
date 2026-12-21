@@ -692,3 +692,21 @@ capabilities. Design every new module and layer for reuse at its own boundary.
 - **D-080 — 0x25/0x02 music updates are fire-and-forget.** The watch never acknowledges the music
   info push (0x25/0x01 and 0x03 are not advertised either yet used by the watch); waiting produced
   a timeout and an error line on every update. Send-only matches Gadgetbridge's effective behavior.
+
+**D-081 (2026-12-21) — The fork is named HuaSideload Enhanced and credits the original
+author explicitly.** The repository was renamed `beli02/huawei-watch-sideload-ios` →
+`beli02/huasideload-enhanced` (GitHub keeps a redirect from the old name) and its description
+now names the upstream. Attribution follows AGPL-3.0 §5 and ordinary derivative-work practice:
+
+- It stays a GitHub fork of `burak4arslan/huawei-watch-sideload-ios`; upstream history,
+  authorship and copyright notices are not rewritten, and `upstream` stays configured.
+- `NOTICE.md` states that this is a modified version, dates the modifications, lists them, and
+  records the baseline commit (`1912ec2`).
+- The README names Burak Arslan and links the original project above the fold, has a
+  "What Enhanced adds" section (the derivative's own contribution), and Credits leads with the
+  original author.
+- The license stays AGPL-3.0 and no file is relicensed. The "Enhanced" name exists to keep the
+  derivative distinguishable; the README says the project is not endorsed by the original author.
+- The in-app display name stays `HuaSideload` for now: changing it would only relabel the binary,
+  not the attribution, and it would cost a project regeneration plus a rebuild. Revisit together
+  with the bundle ID if the app is ever distributed separately.

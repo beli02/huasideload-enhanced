@@ -1,5 +1,9 @@
 # Third-party notices
 
+> **This project as a whole** is a modified version of HuaSideload by Burak Arslan (AGPL-3.0).
+> See [`../NOTICE.md`](../NOTICE.md) for that attribution and the modification notice; the entries
+> below cover libraries and sources used *inside* it.
+
 ## flutter_volume_controller (direct MPVolumeView slider.value assignment)
 
 The replacement iPhone media-volume write in

@@ -1,10 +1,20 @@
-<p align="center"><img src="docs/icon.png" width="128" alt="HuaSideload icon"></p>
+<p align="center"><img src="docs/icon.png" width="128" alt="HuaSideload Enhanced icon"></p>
 
-<h1 align="center">HuaSideload</h1>
+<h1 align="center">HuaSideload Enhanced</h1>
 
 <p align="center"><b>Install custom watch faces, your own apps and music on Huawei watches from an iPhone.</b><br>No Android phone needed.</p>
 
-<p align="center">▶ <a href="https://youtu.be/za6RO3lPc5c">The story behind this project</a> (YouTube, 10 min, in Turkish and English)</p>
+<p align="center">An enhanced fork of <b>HuaSideload</b> by <b>Burak Arslan</b> ·
+<a href="https://github.com/burak4arslan/huawei-watch-sideload-ios">original project</a> · AGPL-3.0</p>
+
+<p align="center">▶ <a href="https://youtu.be/za6RO3lPc5c">The story behind this project</a> (YouTube, 10 min, in Turkish and English — by the original author)</p>
+
+> **Attribution.** This repository is a modified version of **HuaSideload** by
+> **[Burak Arslan](https://github.com/burak4arslan)** (AGPL-3.0). It stays a GitHub fork of
+> [`burak4arslan/huawei-watch-sideload-ios`](https://github.com/burak4arslan/huawei-watch-sideload-ios): his history,
+> authorship and copyright notices are untouched, and the license is unchanged. The "Enhanced" name marks this as a
+> derivative, not a replacement or an endorsed release — see [`NOTICE.md`](NOTICE.md) for the full modification notice
+> and [What Enhanced adds](#what-enhanced-adds) for the differences.
 
 Huawei Health on iPhone can pair with a Huawei watch, but it cannot install custom watch faces, third-party watch
 apps or music; Huawei only allows that from Android phones. **HuaSideload** is an iOS app that talks
@@ -30,6 +40,25 @@ implementation. The app UI is available in **English, Turkish, Spanish, Catalan,
 > 🛠 **Building your own watch apps or features?** Everything for developers is in the
 > **[developer guide](docs/DEVELOPMENT.md)**: signing, the sample app, the games, messaging with the phone,
 > watch app pitfalls and how the protocol works.
+
+---
+
+## What Enhanced adds
+
+Everything the original does, plus (all of it documented in [`docs/DECISIONS.md`](docs/DECISIONS.md)):
+
+- **Phone-side watch services** the iOS companion answers itself: Find Phone, Find Watch, weather (full field set),
+  alarms, contacts and calendar.
+- **Music card and a Spotify remote**: the watch's music card is driven from the iPhone, and the bundled
+  **WatchPlayer** watch app gives the Fit 4 a Now Playing / Library Spotify UI.
+- **Heart-rate alerts**: a crossing detector with cooldown and noise bounds, delivered as local notifications.
+- **Screenshots**: watch-triggered capture, the watch→phone file-download transport, saved to Photos and a
+  Files-visible Screenshots folder.
+- **Health data**: live heart rate, 24-hour heart-rate/blood-oxygen and steps, with an optional HealthKit write-back.
+- **Watch faces**: `.hwt` install/uninstall, the photo watch face editor, plus the signature/UDID research for
+  HarmonyOS 6.x.
+- **Research notes** in [`docs/research/`](docs/research/), including the current
+  [HarmonyOS 6.1 firmware finding](docs/research/fit4-firmware-6.1.md) (watch-face uploads break; do not update yet).
 
 ---
 
@@ -245,6 +274,10 @@ Please report how it goes on your watch.
 
 ## 6. Credits and license
 
+- **Original project and author:** [HuaSideload](https://github.com/burak4arslan/huawei-watch-sideload-ios) by
+  **[Burak Arslan](https://github.com/burak4arslan)** — the pairing, install, watch-app, music and protocol core of
+  this app, and the UI it ships with, are his work. This repository is a modified version of it; see
+  [`NOTICE.md`](NOTICE.md) for the modification notice, the baseline commit and the list of changes.
 - The Huawei protocol was ported to Swift from the Huawei support in [Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) (AGPL-3.0); therefore this project is licensed under **AGPL-3.0** as well (`LICENSE`).
 - The watch-side install rules were found by reading OpenHarmony's `appexecfwk_lite` and `security_appverify` sources (Apache-2.0).
 - The games are fan-made tributes and are not affiliated with the original games or their owners: Dino follows Chrome's offline dinosaur game, Flappy is inspired by Flappy Bird, Snake by the classic Nokia game. All their images are drawn by the scripts in this repository.
