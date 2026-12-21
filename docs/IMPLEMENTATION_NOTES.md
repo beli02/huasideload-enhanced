@@ -2437,3 +2437,12 @@ Verification: `swift test` **325 pass** (HR logic: fire-once/re-arm/cooldown/noi
 codec: announcement+ack, block parse, requests/info); archive `build/HuaSideload-p2n.xcarchive`;
 unsigned IPA `HuaSideload-1.5.3-phase2-unsigned.ipa` (build/ + repo root), SHA-256
 `39d4d6c7778d8930daede9aafe021e8739fb7618191b46c93176ed0b007187bb`, CFBundleVersion 27.
+
+### Firmware note (2026-12-21) — HarmonyOS 6.1 removes unsigned watch-face installs
+
+Research recorded in `docs/research/fit4-firmware-6.1.md`: the Watch Fit 4's 6.1.0.117 update
+changes the watch-face install flow to require a Huawei-server signature (Gadgetbridge issues
+#6005/#6199; firmware before 6.0.0.328 still installs .hwt). The field watch is on 6.0.0.23 and
+works today. Update notifications cannot be disabled and rollback is unsupported; the rest of the
+protocol surface (pairing, notifications, alarms, contacts, calendar, weather, music, find,
+heart rate, screenshots, HealthKit) has no documented 6.1 regression.
