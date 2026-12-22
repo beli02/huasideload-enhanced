@@ -1,4 +1,8 @@
-# WatchPlayer — Spotify remote for Huawei Watch Fit 4
+<p align="center"><img src="assets/icon.png" width="160" alt="WatchPlayer icon"></p>
+
+<h1 align="center">WatchPlayer</h1>
+
+<p align="center"><b>A Spotify remote for the Huawei Watch Fit 4.</b><br>Now Playing, Library, devices, volume — on the watch.</p>
 
 **WatchPlayer is the watch half of [HuaSideload Enhanced](https://github.com/beli02/huasideload-enhanced).**
 It draws the Spotify UI on the watch and sends commands; the iPhone app holds the Spotify session, the Huawei

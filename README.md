@@ -8,70 +8,61 @@
 
 <p align="center">▶ <a href="https://youtu.be/za6RO3lPc5c">The story behind the original project</a> (YouTube, 10 min, Turkish and English — by Burak Arslan)</p>
 
-**This is my fork of HuaSideload, and I want to be honest about who did the hard part.**
+**HuaSideload Enhanced is my fork of HuaSideload by Burak Arslan — and the name is the honest part: I didn't write
+the app, he did.** Burak built HuaSideload and ported Huawei's BLE protocol to Swift by reading
+[Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge)'s open implementation — that protocol layer is the
+foundation everything in this repo runs on, and it deserves the credit for it. His history, his copyright and the
+AGPL-3.0 license are untouched, and he doesn't endorse this fork. What follows is what the fork is *for*: what I
+added, on the one watch I can actually test with. If any of it breaks, that's on me, not on him.
 
-Burak Arslan ([@burak4arslan](https://github.com/burak4arslan)) wrote HuaSideload: the iPhone app, the pairing, the
-watch-face and watch-app install pipelines, the music player, the UI in nine languages, the docs you're reading below.
-He is also the one who ported Huawei's BLE protocol to Swift by reading
-[Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge)'s Huawei implementation — and Gadgetbridge's
-maintainers and contributors are the people who reverse-engineered that protocol in the first place, in the open.
-None of this would exist without them; working it out from scratch would have been a research project of its own.
-So: thank you, both. I'm [@beli02](https://github.com/beli02), I came later with one watch and an iPhone, and I built
-on top of their work in the same free-software spirit. Everything here stays AGPL-3.0, his copyright and history are
-untouched, and he does not endorse this fork — if something is broken here, it's on me, not on him.
+## What Enhanced brings
 
-That's also how I've split the rest of this file: **what already worked because of him**, then **what I added on top**.
-
-## What already worked (Burak's app)
-
-- **It pairs with the watch by itself.** BLE plus HiChain, pairing keys in the Keychain, automatic reconnect,
-  background relaunch by iOS — after Huawei Health has done the first setup, the watch is this app's.
-- **Custom watch faces.** Any `.hwt`, no debug profile, two faces bundled.
-- **Your own watch apps.** Signed HarmonyOS/OpenHarmony lite JS apps, built with the tools in this repo, installed
-  and launched over BLE; three little games (Dino, Flappy, Snake) ship with it.
-- **Music on the watch.** Uploads your own files to the watch's player.
-- **A JS bridge for watch apps.** Watch code gets a JSON message channel to the iPhone.
-- **Audio on the watch speaker.** The iPhone's sound reaches the watch through the call channel.
-- **The protocol layer itself.** A Swift port of Gadgetbridge's Huawei support: packet framing, TLV, HiChain crypto,
-  notifications, health polling, and a developer guide explaining all of it.
-
-## What I added on top
-
-I only own a **Huawei WATCH FIT 4** and an iPhone, so that is what everything below was built and tested against —
-everything else is best-effort.
+**Tested on this setup — not theory:**
 
 | | |
 |---|---|
 | Watch | **HUAWEI WATCH FIT 4** (`Seiya-B19F`), Lite Wearable, 408×480 rectangular |
-| Watch firmware | **HarmonyOS 6.0.0.23** — **do not update to 6.1 yet**: it removes the unsigned watch-face install path and cannot be rolled back ([research](docs/research/fit4-firmware-6.1.md)) |
+| Watch firmware | **HarmonyOS 6.0.0.23** — **do not update to 6.1 yet**: unsigned watch-face installs break and there is no rollback ([research](docs/research/fit4-firmware-6.1.md)) |
 | iPhone app | HuaSideload Enhanced **1.5.3, build 27** |
-| Connection | BLE + HiChain, background reconnect; Huawei Health used only for the first setup |
+| Connection | BLE + HiChain, background reconnect; Huawei Health only for the first setup |
 
-Each item has its decision record in [`docs/DECISIONS.md`](docs/DECISIONS.md):
+Everything the original does, plus (every decision recorded in [`docs/DECISIONS.md`](docs/DECISIONS.md)):
 
-- **Phone-side watch services.** Find Phone, Find Watch, weather with the full field set, alarms, contacts and
-  calendar answered by the iPhone app itself, instead of Huawei Health.
-- **Music card + Spotify.** The watch's music card is driven from the iPhone, and **WatchPlayer** — a companion watch
-  app with a portrait Spotify Now Playing / Library UI — got its own repository:
+- **The watch answers to the phone, not to Huawei Health.** Find Phone, Find Watch, weather with the full field set,
+  alarms, contacts and calendar — served by this app over the same encrypted channel.
+- **Spotify on the watch.** The watch's music card follows the iPhone, and **WatchPlayer** — a portrait Now Playing /
+  Library remote for the Fit 4 — has its own repository:
   **[beli02/watchplayer](https://github.com/beli02/watchplayer)**. The two are useless apart: WatchPlayer draws the UI
   and sends commands, this app holds the Spotify session, the protocol bridge and the signing pipeline.
-- **Heart-rate alerts.** High/low crossings detected on the live stream, delivered as local notifications, thresholds
-  in the Live heart rate section.
-- **Health.** Live heart rate, 24-hour heart rate and blood oxygen, steps/calories/distance, plus an optional
-  HealthKit write-back.
-- **Watch faces and firmware research.** `.hwt` install *and* uninstall, a photo watch face editor with a round crop,
-  the HarmonyOS signature and developer-UDID work, and [`docs/research/`](docs/research/).
-- **Screenshots from the watch.** Capture, the watch→phone file transport, saved to Photos and to a Files-visible
-  Screenshots folder. ⚠️ **Known broken on this build**: the watch never streams the image — the cause (a wake-app P2P
-  request we don't answer) and the fix plan are written up in [`docs/DECISIONS.md`](docs/DECISIONS.md).
+- **Heart-rate alerts.** High/low crossings from the live stream become local notifications, thresholds in the Live
+  heart rate section.
+- **Health, end to end.** Live heart rate, 24-hour heart rate and blood oxygen, steps/calories/distance, plus an
+  optional HealthKit write-back.
+- **Watch faces, further.** `.hwt` install *and* uninstall, a photo watch face editor with a round crop, the HarmonyOS
+  signature and developer-UDID work for 6.x.
+- **Screenshots from the watch.** Capture, the watch→phone file transport, saved to Photos and a Files-visible
+  Screenshots folder. ⚠️ **Known broken on this build** — the cause (a wake-app P2P request we don't answer) and the
+  fix plan are in [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
-What I learned about this watch along the way (all evidenced in [`docs/research/`](docs/research/)): the Fit 4 does
-not advertise the 0x2C file-download or 0x37 services yet still uses some of them, it never acknowledges the
-0x25/0x02 music push (fire-and-forget matches Gadgetbridge's effective behaviour), and HarmonyOS 6.1 breaks custom
-watch-face installs with no rollback path — so stay on 6.0 for now.
+What the Fit 4 taught me along the way (evidence in [`docs/research/`](docs/research/)): it hides the 0x2C
+file-download and 0x37 services from advertisement yet still uses some of them, it never acknowledges the 0x25/0x02
+music push (fire-and-forget matches Gadgetbridge's behaviour), and HarmonyOS 6.1 kills custom watch-face installs
+with no way back.
 
-> **The manual below is Burak Arslan's original README**, kept as he wrote it — sections 1–6 cover requirements,
-> pairing, watch apps and faces, troubleshooting and credits.
+## The original app, still in here
+
+Everything Burak shipped is in this fork, working:
+
+- pairs with the watch on its own — BLE + HiChain, pairing keys in the Keychain, background relaunch by iOS — after
+  Huawei Health has done the first setup
+- installs custom `.hwt` watch faces (two bundled) and your own signed lite-wearable JS apps (three games included)
+- uploads your own music files to the watch's player
+- gives watch apps a JSON message channel to the iPhone
+- plays the iPhone's audio on the watch speaker through the call channel
+- the entire protocol layer in Swift, plus the developer guide that explains it
+
+> **The manual below is his original README**, kept as written — sections 1–6: requirements, pairing, watch apps and
+> faces, troubleshooting, credits.
 
 ---
 
