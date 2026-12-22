@@ -8,7 +8,7 @@
 
 <p align="center">▶ <a href="https://youtu.be/za6RO3lPc5c">The story behind the original project</a> (YouTube, 10 min, Turkish and English — by Burak Arslan)</p>
 
-**HuaSideload Enhanced is my fork of HuaSideload by Burak Arslan — and the name is the honest part: I didn't write
+**HuaSideload Enhanced is my fork of HuaSideload by Burak Arslan — I didn't write
 the app, he did.** Burak built HuaSideload and ported Huawei's BLE protocol to Swift by reading
 [Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge)'s open implementation — that protocol layer is the
 foundation everything in this repo runs on, and it deserves the credit for it. His history, his copyright and the
