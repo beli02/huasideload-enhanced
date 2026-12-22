@@ -17,7 +17,30 @@ added, on the one watch I can actually test with. If any of it breaks, that's on
 
 ## What Enhanced brings
 
-**Tested on this setup — not theory:**
+Here's the picture. Your **Fit 4** is on your wrist, your **iPhone** is in your pocket, and between them runs one
+encrypted Bluetooth channel that this app owns instead of Huawei Health. That one change turns the watch into
+something Huawei never gave iPhone users:
+
+- **A music remote that actually plays.** The watch's music card follows your iPhone — track, artist, state, volume —
+  and with **WatchPlayer** ([its own repo](https://github.com/beli02/watchplayer)) your whole Spotify sits on the
+  wrist: Liked Songs, saved albums, playlists, device picker, seek bar, in a portrait UI made for the 408×480 screen.
+  WatchPlayer draws it and sends the taps; this app holds the Spotify session and does the talking.
+- **Your phone's life on the watch.** Alarms, contacts and the calendar sync from the iPhone: the watch asks, the
+  phone answers, no Huawei Health in the middle.
+- **Weather that is actually there.** Current conditions with the full field set — temperature, wind, humidity, UV,
+  air quality — pushed to the watch by the phone.
+- **A heart-rate bodyguard.** You set a ceiling and a floor; the moment the live stream crosses either, your iPhone
+  taps you on the shoulder with a notification — foreground or background.
+- **Health that goes both ways.** Live heart rate, 24-hour heart rate and blood oxygen, steps/calories/distance, and
+  optionally written back into Apple Health.
+- **Find anything.** Misplaced the iPhone? Find Phone rings it. The watch wandered off? Find Watch lights it up.
+- **Faces beyond the store.** Any `.hwt`, install *and* uninstall, plus a photo watch face editor with a round crop
+  for the built-in Gallery face.
+- **Screenshots from the wrist.** Take one on the watch and it lands in Photos and a Files-visible folder.
+  ⚠️ **Known broken on this build** — the watch never streams the image; the cause and the fix plan are written up in
+  [`docs/DECISIONS.md`](docs/DECISIONS.md).
+
+**Proof, not theory** — I own one watch and one phone, and that is the setup everything above was built and tested on:
 
 | | |
 |---|---|
@@ -25,24 +48,6 @@ added, on the one watch I can actually test with. If any of it breaks, that's on
 | Watch firmware | **HarmonyOS 6.0.0.23** — **do not update to 6.1 yet**: unsigned watch-face installs break and there is no rollback ([research](docs/research/fit4-firmware-6.1.md)) |
 | iPhone app | HuaSideload Enhanced **1.5.3, build 27** |
 | Connection | BLE + HiChain, background reconnect; Huawei Health only for the first setup |
-
-Everything the original does, plus (every decision recorded in [`docs/DECISIONS.md`](docs/DECISIONS.md)):
-
-- **The watch answers to the phone, not to Huawei Health.** Find Phone, Find Watch, weather with the full field set,
-  alarms, contacts and calendar — served by this app over the same encrypted channel.
-- **Spotify on the watch.** The watch's music card follows the iPhone, and **WatchPlayer** — a portrait Now Playing /
-  Library remote for the Fit 4 — has its own repository:
-  **[beli02/watchplayer](https://github.com/beli02/watchplayer)**. The two are useless apart: WatchPlayer draws the UI
-  and sends commands, this app holds the Spotify session, the protocol bridge and the signing pipeline.
-- **Heart-rate alerts.** High/low crossings from the live stream become local notifications, thresholds in the Live
-  heart rate section.
-- **Health, end to end.** Live heart rate, 24-hour heart rate and blood oxygen, steps/calories/distance, plus an
-  optional HealthKit write-back.
-- **Watch faces, further.** `.hwt` install *and* uninstall, a photo watch face editor with a round crop, the HarmonyOS
-  signature and developer-UDID work for 6.x.
-- **Screenshots from the watch.** Capture, the watch→phone file transport, saved to Photos and a Files-visible
-  Screenshots folder. ⚠️ **Known broken on this build** — the cause (a wake-app P2P request we don't answer) and the
-  fix plan are in [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 What the Fit 4 taught me along the way (evidence in [`docs/research/`](docs/research/)): it hides the 0x2C
 file-download and 0x37 services from advertisement yet still uses some of them, it never acknowledges the 0x25/0x02
