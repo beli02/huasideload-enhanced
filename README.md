@@ -2,7 +2,9 @@
 
 # HuaSideload Enhanced
 
-**Your Huawei Watch Fit 4 can do a lot more with an iPhone.** Ring your phone when it slips between the couch cushions, put your next calendar event on your wrist, or pick a Spotify track without pulling out your phone. You can also load your own watch faces, install watch apps you build, and take your own music with you when you leave the phone behind.
+Thanks to [Burak Arslan](https://github.com/burak4arslan) for building the [original HuaSideload](https://github.com/burak4arslan/huawei-watch-sideload-ios). He ported Gadgetbridge’s Huawei Bluetooth implementation to Swift, giving iPhone users a way to pair directly and install watch faces, apps and music. Thanks to the [upstream contributors and testers](https://github.com/burak4arslan/huawei-watch-sideload-ios/blob/1912ec2a214d0985302c9600698b5af0108450df/README.md#6-credits-and-license) who brought it to more watches.
+
+**This is HuaSideload Enhanced.** Your Huawei Watch Fit 4 can do a lot more with an iPhone. Ring your phone when it slips between the couch cushions, put your next calendar event on your wrist, or pick a Spotify track without pulling out your phone. You can also load your own watch faces, install watch apps you build, and take your own music with you when you leave the phone behind.
 
 [**Get the iPhone app**](https://github.com/beli02/huasideload-enhanced/releases) · [Check your watch and firmware](#compatibility) · [Build from source](#build-from-source)
 
@@ -78,9 +80,5 @@ If you try Enhanced, [tell us what worked on your watch](https://github.com/beli
 ## Build for the watch
 
 A watch app can use the Bluetooth bridge to ask its iPhone companion for data or actions. WatchPlayer is one example. The iPhone handles Spotify sign-in and API requests, and the watch handles the interface. Start with the [developer guide](docs/DEVELOPMENT.md) for the sample app, device signing, and phone messaging, or dig into the [companion platform design](docs/PLATFORM_PLAN.md).
-
-## Thanks to Burak Arslan
-
-Thanks to [Burak Arslan](https://github.com/burak4arslan) for building the [original HuaSideload](https://github.com/burak4arslan/huawei-watch-sideload-ios) and porting Gadgetbridge's Huawei Bluetooth implementation to Swift. His work got Huawei watches pairing directly with an iPhone and made it possible to install watch faces, apps and music over Bluetooth. That’s the foundation Enhanced builds on. Thanks also to the [upstream contributors and testers](https://github.com/burak4arslan/huawei-watch-sideload-ios/blob/1912ec2a214d0985302c9600698b5af0108450df/README.md#6-credits-and-license) who helped bring it to more watches.
 
 HuaSideload Enhanced is a modified version of HuaSideload, licensed under [AGPL-3.0](LICENSE). See the [modification notice](NOTICE.md) and [third-party notices](docs/THIRD_PARTY_NOTICES.md). This is an independent project with no affiliation with Huawei.
