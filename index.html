@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Huawei Watch Fit 4 custom watch faces on iPhone | HuaSideload Enhanced</title>
+  <meta name="description" content="Install compatible .hwt watch faces on a Huawei Watch Fit 4 from an iPhone. Check your HarmonyOS firmware, get the Enhanced IPA, and set up calendar, weather, and more.">
+  <link rel="canonical" href="https://beli02.github.io/huasideload-enhanced/">
+  <link rel="icon" href="icon.png" type="image/png">
+  <link rel="stylesheet" href="style.css">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Custom watch faces for Huawei Watch Fit 4 on iPhone">
+  <meta property="og:description" content="Check your firmware, install HuaSideload Enhanced, and send a custom face to your Fit 4.">
+  <meta property="og:url" content="https://beli02.github.io/huasideload-enhanced/">
+  <meta property="og:image" content="https://beli02.github.io/huasideload-enhanced/face-light-speed.png">
+  <meta property="og:image:alt" content="Light Speed, a bundled Huawei watch face">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="./"><img src="icon.png" width="36" height="36" alt=""> HuaSideload Enhanced</a>
+      <a href="https://github.com/beli02/huasideload-enhanced">GitHub</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div>
+          <h1>Put a custom face on your Huawei Watch Fit 4 from your iPhone.</h1>
+          <p>HuaSideload Enhanced sends compatible watch faces straight from your iPhone. It’s also a companion for the things you use every day on your wrist, from calendar and weather to figuring out where you left your phone.</p>
+          <div class="actions">
+            <a class="button" href="https://github.com/beli02/huasideload-enhanced/releases/tag/enhanced-1.5.3-preview.1">Get the iPhone app</a>
+            <a href="#install">See the steps ↓</a>
+          </div>
+        </div>
+        <figure>
+          <div class="faces">
+            <img src="face-donen.png" alt="Donen watch face with stacked blue numerals">
+            <img src="face-light-speed.png" alt="Light Speed watch face with a bright dial and a dark background">
+          </div>
+          <figcaption>Donen and Light Speed are included with the app.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <div class="wrap guide">
+      <section id="compatibility" class="compatibility">
+        <h2>Check your firmware first</h2>
+        <p>Enhanced was developed on a <strong>Huawei Watch Fit 4 with HarmonyOS 6.0.0.23</strong>. The iPhone app requires <strong>iOS 17 or later</strong>.</p>
+        <p><strong>On HarmonyOS 6.1?</strong> This Enhanced preview cannot install third-party <code>.hwt</code> faces on the Fit 4 under that firmware. You can try the Gallery photo-face option below. <a href="https://github.com/beli02/huasideload-enhanced/blob/main/docs/research/fit4-firmware-6.1.md">Read the firmware notes</a>.</p>
+      </section>
+
+      <section id="install">
+        <h2>Install a custom watch face</h2>
+        <ol class="steps">
+          <li><div><h3>Install Enhanced on your iPhone</h3><p>Download the unsigned IPA from <a href="https://github.com/beli02/huasideload-enhanced/releases">Enhanced Releases</a>. Sign and install it with your usual tool, such as <a href="https://sideloadly.io/">Sideloadly</a> or <a href="https://altstore.io/">AltStore Classic</a>.</p></div></li>
+          <li><div><h3>Pair your Fit 4</h3><p>Set up the watch once with Huawei Health, then close Huawei Health. In Enhanced, open <strong>Watch → Find watch</strong>, select your watch, and tap <strong>Pair</strong>. Accept the prompt if the watch shows one.</p></div></li>
+          <li><div><h3>Send the face</h3><p>Under <strong>Install → Watch faces</strong>, pick a bundled face or choose <strong>Install from Files (.hwt)…</strong>. After the transfer finishes, touch and hold the current face on the watch and choose the new one.</p></div></li>
+        </ol>
+        <h3>Use a photo instead</h3>
+        <p>Under <strong>Install → Photo watch face</strong>, choose and crop a photo, then tap <strong>Send</strong>. This uses the watch’s Gallery face. If a face transfer fails or pairing stalls, see the <a href="https://github.com/beli02/huasideload-enhanced#troubleshooting">Enhanced troubleshooting notes</a>.</p>
+      </section>
+
+      <section id="integration">
+        <h2>What we’re building beyond watch faces</h2>
+        <p>We want a Huawei watch and an iPhone to feel like they belong together. Enhanced uses the watch’s built-in apps for everyday tasks and gives custom watch apps a way to ask the iPhone to do more.</p>
+        <div class="features">
+          <article>
+            <h3>Your day on your wrist</h3>
+            <p>Sync upcoming calendar events and current weather to the watch. Read and edit watch alarms from the iPhone, share contacts with permission, and use Find Phone or Find Watch when one goes missing nearby.</p>
+          </article>
+          <article>
+            <h3>Spotify at a glance</h3>
+            <p>A configured build connects Spotify to the native Music card. The separate WatchPlayer app adds library browsing, seeking, and Spotify Connect device selection.</p>
+            <p><a href="https://github.com/beli02/huasideload-enhanced#spotify-and-watchplayer">See Spotify and WatchPlayer setup</a>.</p>
+          </article>
+          <article>
+            <h3>Watch measurements on iPhone</h3>
+            <p>Read live heart rate and set high and low alerts. With your permission and HealthKit-capable signing, Enhanced can write supported watch measurements to Apple Health.</p>
+          </article>
+          <article>
+            <h3>A companion for your own apps</h3>
+            <p>A watch app can use the Bluetooth bridge to request a service. The iPhone handles sign-in, permissions, and API work. WatchPlayer is built on that same service layer.</p>
+            <p><a href="https://github.com/beli02/huasideload-enhanced/blob/main/docs/PLATFORM_PLAN.md">Read the companion platform design</a>.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="feedback">
+        <h2>Tried it on your watch?</h2>
+        <p>We’re building a compatibility list from real setups. Tell us your watch model, firmware, iOS version, and which feature you tried.</p>
+        <a href="https://github.com/beli02/huasideload-enhanced/issues/new">Share a compatibility report on GitHub ↗</a>
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p>Thanks to <a href="https://github.com/burak4arslan/huawei-watch-sideload-ios">Burak Arslan and the HuaSideload contributors</a> for the original iPhone app and Bluetooth foundation.</p>
+      <p>HuaSideload Enhanced is an independent, <a href="https://github.com/beli02/huasideload-enhanced/blob/main/LICENSE">AGPL-3.0</a> project.</p>
+    </div>
+  </footer>
+</body>
+</html>
