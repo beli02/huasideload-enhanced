@@ -4,30 +4,34 @@
 
 Thanks to [Burak Arslan](https://github.com/burak4arslan) for building the [original HuaSideload](https://github.com/burak4arslan/huawei-watch-sideload-ios). He ported Gadgetbridge’s Huawei Bluetooth implementation to Swift, giving iPhone users a way to pair directly and install watch faces, apps and music. Thanks to the [upstream contributors and testers](https://github.com/burak4arslan/huawei-watch-sideload-ios/blob/1912ec2a214d0985302c9600698b5af0108450df/README.md#6-credits-and-license) who brought it to more watches.
 
-**This is HuaSideload Enhanced.** Your Huawei Watch Fit 4 can do a lot more with an iPhone. Ring your phone when it slips between the couch cushions, put your next calendar event on your wrist, or pick a Spotify track without pulling out your phone. You can also load your own watch faces, install watch apps you build, and take your own music with you when you leave the phone behind.
+**This is HuaSideload Enhanced.** We’re building the iPhone companion we wanted for the Huawei Watch Fit 4. A calendar event you added on the phone should be there when you glance at your wrist. The watch’s Music card should be able to pick up what you were playing. And when the phone slips between the couch cushions, the watch should help you find it.
 
-[**Get the iPhone app**](https://github.com/beli02/huasideload-enhanced/releases) · [Check your watch and firmware](#compatibility) · [Build from source](#build-from-source)
+That’s the gap we’re trying to close. Enhanced talks to the watch’s built-in apps and gives custom watch apps a shared way to use the iPhone’s capabilities. WatchPlayer is the clearest example. You can dig through your Spotify library and pick a track or playback device from your wrist while the iPhone handles sign-in and the Spotify API.
 
-## What you can do
+[**Download the public preview**](https://github.com/beli02/huasideload-enhanced/releases/tag/enhanced-1.5.3-preview.1) · [**Read the iPhone setup and watch-face guide**](https://beli02.github.io/huasideload-enhanced/) · [Check compatibility](#compatibility)
 
-- **Use the watch's built-in apps.** Send upcoming iPhone calendar events, selected contacts, and current weather to the watch. Read and edit watch alarms from the iPhone, ring the phone from the watch, or locate the watch from the phone.
-- **Browse Spotify from your wrist.** [WatchPlayer](watch-apps/watchplayer/) puts Liked Songs, saved albums, playlists and a Spotify Connect device picker on the Fit 4. Pick a track, skip or seek from the watch, and control volume on supported Spotify devices. Enhanced also connects Spotify to the watch's built-in Music card. This requires the [Spotify setup below](#spotify-and-watchplayer).
-- **Make the watch yours.** Import compatible `.hwt` faces, remove faces you installed, or turn a photo into a Gallery face. Install signed Lite Wearable `.bin` apps from Files, or start building one from the [sample watch app](watch-apps/sample/).
-- **Load music for a phone-free walk.** Send your own MP3, M4A, AAC, FLAC, WAV or OPUS files to the watch's local player.
-- **See your watch data on the iPhone.** View live heart rate, recent heart rate and blood oxygen, and daily activity. Set high and low heart-rate alerts. You can also export supported measurements to Apple Health if your iPhone signing profile grants HealthKit access.
+## What Enhanced adds
 
-<p>
-  <img src="docs/face-donen.png" width="112" alt="Donen watch face">
-  <img src="docs/face-light-speed.png" width="112" alt="Light Speed watch face">
-</p>
+| On your wrist | What Enhanced handles on the iPhone |
+| --- | --- |
+| **Calendar, Weather, Contacts and Alarms** | Sends upcoming iPhone events to the built-in Calendar, supplies current conditions with fields such as feels-like, wind and UV where supported, and shares contacts with permission. You can also read and edit watch alarms on the phone. |
+| **Music card and WatchPlayer** | A configured Spotify connection feeds Now Playing to the built-in Music card and handles playback buttons. WatchPlayer adds Liked Songs, saved albums, playlists, seeking and a Spotify Connect device picker. [Spotify setup](#spotify-and-watchplayer). |
+| **Find Phone and Find Watch** | Use the watch to ring a nearby iPhone, or trigger Find Watch from the phone while connected. |
+| **Heart-rate alerts and Apple Health** | Get an iPhone notification when your live heart rate crosses a threshold you set. With compatible signing and your permission, Enhanced can save supported samples such as steps, heart rate and blood oxygen to Apple Health. |
 
-Donen and Light Speed are two watch faces included in the app.
+The original sideloading tools are here too. Send a compatible `.hwt` face or set a Gallery photo, install a signed watch app from Files, or load your own music to play offline. The [watch-face guide](https://beli02.github.io/huasideload-enhanced/#install) walks through the first install.
+
+## One iPhone companion for more watch apps
+
+We built a shared service layer on top of the Bluetooth connection. A watch app can ask for data or send a command, and Enhanced handles the iPhone API and its permissions. Spotify sign-in stays on the iPhone and its tokens stay in the Keychain. Sensitive companion services require a grant for the requesting watch app. The built-in Music card and WatchPlayer reuse the same Spotify service, so there’s one place to maintain sign-in, playback and device selection.
+
+We’ve tested watch-app communication on a physical Fit 4 with the iPhone unlocked and locked. There’s still work to do on background behavior and compatibility across models. The aim is to make the built-in watch features feel like part of an iPhone setup, and make it practical to build more useful watch apps on the same connection. See the [companion platform design](docs/PLATFORM_PLAN.md) and [device test notes](docs/IMPLEMENTATION_NOTES.md#c6-physical-validation-passed--2026-12-16).
 
 ## Compatibility
 
 Enhanced is developed on a **Huawei Watch Fit 4 running HarmonyOS 6.0.0.23**. The iPhone app requires **iOS 17 or later**. Support for individual features depends on the watch and its firmware. For reports on other models, see the [original HuaSideload compatibility notes](https://github.com/burak4arslan/huawei-watch-sideload-ios#1-what-it-does-and-doesnt-do).
 
-**Check your firmware before trying custom faces.** HarmonyOS 6.1 blocks third-party `.hwt` installs on the Fit 4. See the [firmware notes](docs/research/fit4-firmware-6.1.md) for what changed.
+**Check your firmware before trying custom faces.** Third-party `.hwt` installs on the Fit 4 fail on HarmonyOS 6.1 with this Enhanced preview. See the [firmware notes](docs/research/fit4-firmware-6.1.md) for what changed.
 
 <a id="3-install-the-iphone-app-and-pair-the-watch"></a>
 
@@ -79,6 +83,6 @@ If you try Enhanced, [tell us what worked on your watch](https://github.com/beli
 
 ## Build for the watch
 
-A watch app can use the Bluetooth bridge to ask its iPhone companion for data or actions. WatchPlayer is one example. The iPhone handles Spotify sign-in and API requests, and the watch handles the interface. Start with the [developer guide](docs/DEVELOPMENT.md) for the sample app, device signing, and phone messaging, or dig into the [companion platform design](docs/PLATFORM_PLAN.md).
+Start with the [developer guide](docs/DEVELOPMENT.md) for the sample app, device signing and phone messaging. [WatchPlayer’s source](watch-apps/watchplayer/) shows how a full watch interface uses the shared services.
 
 HuaSideload Enhanced is a modified version of HuaSideload, licensed under [AGPL-3.0](LICENSE). See the [modification notice](NOTICE.md) and [third-party notices](docs/THIRD_PARTY_NOTICES.md). This is an independent project with no affiliation with Huawei.
